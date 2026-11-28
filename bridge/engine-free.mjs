@@ -1,0 +1,64 @@
+/**
+ * Prototype of the free engine: the Vercel AI SDK running a free model through
+ * OpenRouter, with tools. Not wired into the app yet (the app still runs on
+ * the Claude Agent SDK). Try it:
+ *
+ *   node bridge/engine-free.mjs "what time is it?"
+ *
+ * The key comes from ~/.jarvis/keys.json (read by brain.mjs), as the app does.
+ */
+import { generateText, stepCountIs, tool } from 'ai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { z } from 'zod'
+import { readKeys } from './brain.mjs'
+
+/** A free model with tool support on OpenRouter; JARVIS_FREE_MODEL overrides. */
+const MODEL = process.env.JARVIS_FREE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
+
+export function freeModel() {
+  const key = readKeys().openrouter?.key
+  if (!key) throw new Error('No OpenRouter key saved: sign in to OpenRouter in Customize first.')
+  const provider = createOpenAICompatible({ name: 'openrouter', baseURL: 'https://openrouter.ai/api/v1', apiKey: key })
+  return provider(MODEL)
+}
+
+/** The first two tools, as a test: the clock and the PC's battery. */
+export const tools = {
+  current_time: tool({
+    description: 'The current local date and time.',
+    inputSchema: z.object({}),
+    execute: async () => new Date().toLocaleString('en-IN', { dateStyle: 'full', timeStyle: 'short' }),
+  }),
+  battery_status: tool({
+    description: 'The PC battery level and whether it is charging.',
+    inputSchema: z.object({}),
+    execute: async () => {
+      const { execFile } = await import('node:child_process')
+      const script = "$b = Get-CimInstance Win32_Battery; if ($b) { \"$($b.EstimatedChargeRemaining)% \" + $(if ($b.BatteryStatus -eq 2) {'charging'} else {'not charging'}) } else { 'no battery found' }"
+      return new Promise((resolve) =>
+        execFile('powershell.exe', ['-NoProfile', '-Command', script], { timeout: 15000 }, (err, out) =>
+          resolve(err ? `could not read: ${err.message}` : out.trim()),
+        ),
+      )
+    },
+  }),
+}
+
+/** Ask the free model a question; it may call tools along the way. */
+export async function ask(question) {
+  const r = await generateText({
+    model: freeModel(),
+    tools,
+    stopWhen: stepCountIs(4),
+    system: 'You are Morpha, a personal assistant. Answer briefly. Use a tool when it gives the fact.',
+    prompt: question,
+  })
+  return { text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
+}
+
+// Run from the command line: node bridge/engine-free.mjs "question"
+if (process.argv[1]?.replace(/\\/g, '/').endsWith('bridge/engine-free.mjs')) {
+  const q = process.argv.slice(2).join(' ') || 'What time is it and how much battery is left?'
+  const out = await ask(q)
+  console.log(JSON.stringify(out, null, 2))
+}

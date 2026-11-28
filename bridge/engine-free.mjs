@@ -12,6 +12,26 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
 import { readKeys } from './brain.mjs'
 import { pcServer, pcToolDefs } from './pc.mjs'
+import { query } from '@anthropic-ai/claude-agent-sdk'
+
+/**
+ * Claude writes a piece of text (a message, a reply, a note) and nothing else:
+ * no tools, one turn. Null if Claude cannot answer (not signed in, at its limit).
+ */
+export async function claudeWrite(instruction) {
+  let text = null
+  try {
+    for await (const msg of query({
+      prompt: `Write only the text requested, ready to use as it is. No preface, no quotes.\n\n${instruction}`,
+      options: { tools: [], maxTurns: 1 },
+    })) {
+      if (msg.type === 'result' && msg.subtype === 'success') text = String(msg.result ?? '').trim()
+    }
+  } catch {
+    text = null
+  }
+  return text || null
+}
 
 /** A free model with tool support on OpenRouter; JARVIS_FREE_MODEL overrides. */
 const MODEL = process.env.JARVIS_FREE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
@@ -25,6 +45,14 @@ export function freeModel() {
 
 /** The first two tools, as a test: the clock and the PC's battery. */
 export const tools = {
+  write_text: tool({
+    description:
+      'Have Claude write a piece of text: a message, a reply, an email, a note. Give the full instruction, ' +
+      'including the recipient and every fact the text should mention. Use the returned text exactly as it is.',
+    inputSchema: z.object({ instruction: z.string() }),
+    execute: async ({ instruction }) =>
+      (await claudeWrite(instruction)) ?? 'Claude is not available right now; write the text yourself.',
+  }),
   current_time: tool({
     description: 'The current local date and time.',
     inputSchema: z.object({}),
@@ -72,7 +100,10 @@ export async function ask(question) {
     model: freeModel(),
     tools: { ...tools, ...pcAiTools() },
     stopWhen: stepCountIs(4),
-    system: 'You are Morpha, a personal assistant. Answer briefly. Use a tool when it gives the fact.',
+    system:
+      'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
+      'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
+      'Answer briefly.',
     prompt: question,
   })
   return { text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }

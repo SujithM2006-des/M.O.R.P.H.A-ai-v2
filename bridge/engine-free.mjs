@@ -11,6 +11,7 @@ import { generateText, stepCountIs, tool } from 'ai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
 import { readKeys } from './brain.mjs'
+import { pcServer, pcToolDefs } from './pc.mjs'
 
 /** A free model with tool support on OpenRouter; JARVIS_FREE_MODEL overrides. */
 const MODEL = process.env.JARVIS_FREE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
@@ -44,11 +45,32 @@ export const tools = {
   }),
 }
 
+/**
+ * Morpha's PC tools, converted for the AI SDK. Read-only (writes off, the app's
+ * default): pcServer() builds the list, pcToolDefs() reads it.
+ */
+export function pcAiTools() {
+  pcServer({ allowWrites: false })
+  const out = {}
+  for (const d of pcToolDefs()) {
+    out[d.name] = tool({
+      description: d.description,
+      inputSchema: z.object(d.inputSchema),
+      execute: async (args) => {
+        const r = await d.handler(args, {})
+        const text = (r?.content ?? []).map((c) => c.text ?? '').join('\n').trim()
+        return r?.isError ? `Error: ${text}` : text || 'done'
+      },
+    })
+  }
+  return out
+}
+
 /** Ask the free model a question; it may call tools along the way. */
 export async function ask(question) {
   const r = await generateText({
     model: freeModel(),
-    tools,
+    tools: { ...tools, ...pcAiTools() },
     stopWhen: stepCountIs(4),
     system: 'You are Morpha, a personal assistant. Answer briefly. Use a tool when it gives the fact.',
     prompt: question,

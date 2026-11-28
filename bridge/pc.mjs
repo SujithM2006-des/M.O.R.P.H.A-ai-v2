@@ -539,6 +539,10 @@ export const PC_WRITE_TOOLS = new Set(['file_operation', 'zip_files', 'run_power
  * Same tools, same checks; write tools are only here when writes are enabled.
  */
 let lastTools = []
+/** The PC tools as built by the last pcServer() call (name, description, schema, handler). */
+export function pcToolDefs() {
+  return lastTools
+}
 export async function runPcTool(name, args) {
   const t = lastTools.find((x) => x.name === name)
   if (!t) return null

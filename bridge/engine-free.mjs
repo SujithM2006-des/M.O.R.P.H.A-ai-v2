@@ -13,6 +13,8 @@ import { z } from 'zod'
 import { readKeys } from './brain.mjs'
 import { pcServer, pcToolDefs } from './pc.mjs'
 import { assistantServer, assistantToolDefs } from './assistant.mjs'
+import { chromeServer, chromeToolDefs } from './chrome.mjs'
+import { whatsappServer, whatsappToolDefs } from './whatsapp.mjs'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
 /**
@@ -132,9 +134,20 @@ export function assistantAiTools() {
   return toAiTools(assistantToolDefs())
 }
 
+/**
+ * The browser (your Chrome window) and WhatsApp Web. They run inside the bridge,
+ * with the connections it already holds, so this works from the app, not the
+ * command line.
+ */
+export function browserAiTools() {
+  chromeServer({ allowWrites: true })
+  whatsappServer({ allowWrites: true })
+  return toAiTools([...chromeToolDefs(), ...whatsappToolDefs()])
+}
+
 /** Every tool the free engine has. */
 export function allAiTools() {
-  return { ...tools, ...pcAiTools(), ...assistantAiTools() }
+  return { ...tools, ...pcAiTools(), ...assistantAiTools(), ...browserAiTools() }
 }
 
 const LIMIT = /rate limit|429|quota|free-models-per-day|too many requests/i

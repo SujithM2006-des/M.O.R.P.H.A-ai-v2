@@ -505,6 +505,11 @@ const contactArg = z
       '"College friends"), or a phone number with country code (e.g. "+91 98765 43210").',
   )
 
+let lastWhatsappTools = []
+/** The WhatsApp tools as built by the last whatsappServer() call (for the free engine). */
+export function whatsappToolDefs() {
+  return lastWhatsappTools
+}
 export function whatsappServer({ allowWrites }) {
   const tools = [
     tool(
@@ -637,6 +642,7 @@ export function whatsappServer({ allowWrites }) {
     )
   }
 
+  lastWhatsappTools = tools
   return createSdkMcpServer({
     name: 'jarvis_whatsapp',
     version: '1.0.0',

@@ -693,6 +693,11 @@ be clicked. Use chrome_page_text instead when you only want the prose.`
 /**
  * @param {{ allowWrites: boolean }} options
  */
+let lastChromeTools = []
+/** The browser tools as built by the last chromeServer() call (for the free engine). */
+export function chromeToolDefs() {
+  return lastChromeTools
+}
 export function chromeServer({ allowWrites }) {
   const tools = [
     tool(
@@ -943,6 +948,7 @@ export function chromeServer({ allowWrites }) {
     )
   }
 
+  lastChromeTools = tools
   return createSdkMcpServer({
     name: 'jarvis_chrome',
     version: '1.0.0',

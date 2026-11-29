@@ -64,8 +64,10 @@ no subscription and no daily limit, and it keeps working without the internet.
 ## Requirements
 
 - **Windows 10 or 11**
-- **Ollama and a local model** — the setup file installs both (`qwen3:4b-instruct`,
-  about 2.5 GB). No account needed. A PC with 8 GB of RAM or more is best.
+- **Ollama and a local model** — the setup file installs both, picking the model
+  for your PC: `qwen3:4b-instruct` (about 2.5 GB) with an NVIDIA graphics card of
+  4 GB or more, `qwen3:0.6b` (about 0.5 GB, fast on the processor alone) without
+  one. No account needed, and no graphics card needed. 8 GB of RAM or more is best.
 - **Node.js 20+** — <https://nodejs.org>. The setup file installs it for you if it is
   missing; you only need it yourself when running from source.
 - **Google Chrome**

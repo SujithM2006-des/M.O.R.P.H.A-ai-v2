@@ -2456,6 +2456,41 @@ wss.on('connection', (socket) => {
         return
       }
       if (direct?.rewrite) text = /^\[Chat\]/.test(text) ? `[Chat] ${direct.rewrite}` : direct.rewrite
+      // Plain requests need no model: the time and date, reminders, the PC's
+      // status, and basic PC jobs (open/close an app or folder, zip, copy, move,
+      // rename, new folder, volume). They run at once, on any PC, instead of
+      // after seconds (or, without a graphics card, tens of seconds) on the
+      // local model. Anything else goes on to it.
+      if (!direct?.rewrite) {
+        let quick = quickAnswer(text) ? { say: quickAnswer(text), tool: null } : null
+        if (!quick) {
+          const said = await offlineQuick(text).catch(() => null)
+          if (said) quick = { say: said, tool: null }
+        }
+        if (!quick) {
+          // Several file steps in one sentence, before the one-step shortcut
+          // (which would only open the folder).
+          const did = await offlineFileSteps(text, { open: (p) => runPcTool('open_folder', { path: p }) }).catch((err) => {
+            console.log(`[jarvis] quick file steps failed: ${err.message}`)
+            return null
+          })
+          if (did) quick = { say: did, tool: 'open_folder' }
+        }
+        if (!quick) {
+          quick = await quickCommand(text, runPcTool).catch((err) => {
+            console.log(`[jarvis] quick command failed: ${err.message}`)
+            return null
+          })
+        }
+        if (run.signal.aborted) return
+        if (quick?.say) {
+          console.log(`[jarvis] quick: ${quick.tool ?? 'answer'} -> ${quick.say.slice(0, 120)}`)
+          if (quick.tool) reply({ type: 'tool', name: `mcp__jarvis_pc__${quick.tool}` })
+          reply({ type: 'text', delta: quick.say })
+          reply({ type: 'done', text: quick.say })
+          return
+        }
+      }
       // The model has no clock. Reminders, "good morning" and "what's on
       // tomorrow" all need one, so every question carries the local time.
       const now = new Date().toLocaleString('en-IN', {

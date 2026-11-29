@@ -42,6 +42,19 @@ export function installedModels() {
   return out
 }
 
+/**
+ * A graphics card the local model can run on: an NVIDIA card with at least
+ * 4 GB. JARVIS_GPU=1 or 0 says so instead (an AMD card Ollama uses, say).
+ */
+let gpu = null
+export function hasGpu() {
+  if (process.env.JARVIS_GPU) return process.env.JARVIS_GPU === '1'
+  if (gpu !== null) return gpu
+  const r = spawnSync('nvidia-smi', ['--query-gpu=memory.total', '--format=csv,noheader,nounits'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+  gpu = r.status === 0 && r.stdout.split(/\r?\n/).some((mb) => Number(mb) >= 4000)
+  return gpu
+}
+
 /** The Ollama program, if installed. */
 function exe() {
   const local = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Programs', 'Ollama', 'ollama.exe')
@@ -76,8 +89,15 @@ export function startOllama() {
     const program = exe()
     if (!program) return false
     // Ollama's default context is too small for Morpha's tools and the question
-    // together; 16,384 tokens fits them (a value the user set is kept).
+    // together; 16,384 tokens fits them. With a graphics card the context is
+    // kept at 8 bits (with flash attention), half the memory: the 4B model then
+    // fits on a 6 GB card instead of spilling onto the CPU. Not without one: on
+    // the CPU the same settings made answers twice as slow. A value the user set is kept.
     const env = { ...process.env, OLLAMA_CONTEXT_LENGTH: process.env.OLLAMA_CONTEXT_LENGTH || '16384' }
+    if (hasGpu()) {
+      env.OLLAMA_FLASH_ATTENTION = process.env.OLLAMA_FLASH_ATTENTION || '1'
+      env.OLLAMA_KV_CACHE_TYPE = process.env.OLLAMA_KV_CACHE_TYPE || 'q8_0'
+    }
     const child = spawn(program, ['serve'], { windowsHide: true, stdio: 'ignore', env })
     child.on('error', () => {})
     if (child.pid) writeFileSync(PID_FILE, String(child.pid))

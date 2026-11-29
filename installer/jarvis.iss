@@ -263,7 +263,7 @@ begin
   RunStep('Python', 'Setting up Python and its packages - this takes 5-15 minutes, please wait...', N, Total, True); N := N + 1;
   if Voice then begin RunStep('WakeModel', 'Downloading the "Hey Morpha" speech model...', N, Total, True); N := N + 1; end;
   if Off then begin RunStep('Offline', 'Downloading offline speech (Whisper)...', N, Total, True); N := N + 1; end;
-  RunStep('Brain', 'Downloading the AI model M.O.R.P.H.A. thinks with (about 2.5 GB)...', N, Total, True); N := N + 1;
+  RunStep('Brain', 'Downloading the AI model M.O.R.P.H.A. thinks with (0.5 to 2.5 GB, by your PC)...', N, Total, True); N := N + 1;
   RunStep('Switches', 'Creating the desktop switches...', N, Total, False);
   KillTimer(0, Keep);
   WizardForm.StatusLabel.Caption := 'Done.';

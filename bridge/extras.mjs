@@ -142,6 +142,20 @@ export function startRoutines(runRequest) {
 
 // ---------------------------------------------------------------- the tools
 
+/** "US dollars", "rupees", "€" -> USD, INR, EUR; a code is passed through. */
+const CURRENCY_NAMES = [
+  [/rupee|₹|\binr\b/, 'INR'], [/euro|€/, 'EUR'], [/pound|sterling|£|\bgbp\b/, 'GBP'], [/\byen\b|¥|\bjpy\b/, 'JPY'],
+  [/dirham|\baed\b/, 'AED'], [/riyal|\bsar\b/, 'SAR'], [/yuan|renminbi|\bcny\b/, 'CNY'], [/swiss franc|\bchf\b/, 'CHF'],
+  [/australian dollar|\baud\b/, 'AUD'], [/canadian dollar|\bcad\b/, 'CAD'], [/singapore dollar|\bsgd\b/, 'SGD'],
+  [/dollar|\$|\busd\b/, 'USD'],
+]
+export function currencyCode(name) {
+  const s = String(name ?? '').trim()
+  if (/^[A-Za-z]{3}$/.test(s)) return s.toUpperCase()
+  const low = s.toLowerCase()
+  return CURRENCY_NAMES.find(([re]) => re.test(low))?.[1] ?? s.toUpperCase()
+}
+
 export function extrasServer() {
   return createSdkMcpServer({
     name: 'jarvis_extras',
@@ -257,8 +271,9 @@ export function extrasServer() {
         { amount: z.number(), from: z.string(), to: z.string() },
         async ({ amount, from, to }) => {
           try {
-            const f = from.trim().toUpperCase()
-            const t = to.trim().toUpperCase()
+            // A small model may send "US dollars" or "rupees" instead of the code.
+            const f = currencyCode(from)
+            const t = currencyCode(to)
             const r = await getJson(`https://api.frankfurter.dev/v1/latest?base=${f}&symbols=${t}`)
             const rate = r.rates?.[t]
             if (!rate) return failText(`No rate for ${f} to ${t}.`)

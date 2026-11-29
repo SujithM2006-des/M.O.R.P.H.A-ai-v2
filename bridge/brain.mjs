@@ -9,18 +9,22 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { installedModels } from './ollama.mjs'
+import { hasGpu, installedModels } from './ollama.mjs'
 import { protect, unprotect } from './secrets.mjs'
 
 export const OLLAMA_URL = process.env.JARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434'
 
 /**
- * Local models in order of preference: fastest capable one first. (Tried the
- * 8B first on a 6 GB laptop GPU: no answer within two minutes to a question
- * needing tools, so the 4B stays first. JARVIS_OFFLINE_MODEL overrides.)
+ * Local models in order of preference: fastest capable one first.
+ * With a graphics card, qwen3 4B (the 8B gave no answer within two minutes on a
+ * 6 GB laptop card). Without one, the CPU reads the prompt at a few hundred
+ * tokens a second: qwen3 0.6B picked the right tool for 10 of 10 automations
+ * in about 5 s each, where the 4B gave no answer in 10 minutes and the 1.7B got
+ * 6 of 10. JARVIS_OFFLINE_MODEL overrides.
  */
-const PREFERRED = [
+const preferred = () => [
   process.env.JARVIS_OFFLINE_MODEL,
+  ...(hasGpu() ? [] : ['qwen3:0.6b', 'qwen3:1.7b']),
   'qwen3:4b-instruct',
   'qwen3:4b-instruct-2507-q4_K_M',
   'qwen3:8b',
@@ -98,7 +102,7 @@ async function ollamaModels() {
 export async function checkBrain() {
   const [on, models] = await Promise.all([online(), ollamaModels()])
   const has = (name) => models.includes(name) || models.includes(`${name}:latest`)
-  const model = PREFERRED.find(has) ?? models.find((m) => !/embed/i.test(m)) ?? null
+  const model = preferred().find(has) ?? models.find((m) => !/embed/i.test(m)) ?? null
   state = { online: steady(on), model, models, checkedAt: Date.now() }
   return state
 }

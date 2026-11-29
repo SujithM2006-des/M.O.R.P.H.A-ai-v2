@@ -284,10 +284,18 @@ if ((Want 'Offline') -and $Offline) {
 
 }
 
-# The AI model M.O.R.P.H.A. thinks with: Ollama and qwen3 4B, for every setup
-# type (the app has no other brain).
+# The AI model M.O.R.P.H.A. thinks with, for every setup type (the app has no
+# other brain): qwen3 4B on a PC with a graphics card (NVIDIA, 4 GB or more),
+# qwen3 0.6B without one. On the processor alone the 4B gave no answer in 10
+# minutes; the 0.6B picked the right tool for 10 of 10 automations, about 5 s
+# each. bridge\brain.mjs makes the same choice.
+$gpuMb = 0
+try { $gpuMb = (& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum } catch {}
+$hasGpu = ($gpuMb -ge 4000)
+$model = if ($hasGpu) { 'qwen3:4b-instruct' } else { 'qwen3:0.6b' }
+$modelSize = if ($hasGpu) { 'about 2.5 GB' } else { 'about 0.5 GB' }
 if (Want 'Brain') {
-  Step 'The AI model (Ollama and qwen3 4B, about 2.5 GB)'
+  Step "The AI model (Ollama and $model, $modelSize)"
   $exe = (Get-Command ollama -ErrorAction SilentlyContinue).Source
   if (-not $exe) {
     Winget-Install 'Ollama.Ollama' 'Ollama'
@@ -302,20 +310,28 @@ if (Want 'Brain') {
       Info 'the AI model gets a 16,384-token context (OLLAMA_CONTEXT_LENGTH)'
     }
     if (-not $env:OLLAMA_CONTEXT_LENGTH) { $env:OLLAMA_CONTEXT_LENGTH = [Environment]::GetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', 'User') }
+    # With a graphics card: the context at 8 bits with flash attention, half the
+    # memory, so the 4B fits on a 6 GB card. Not without one (twice as slow there).
+    if ($hasGpu) {
+      foreach ($kv in @(@('OLLAMA_FLASH_ATTENTION', '1'), @('OLLAMA_KV_CACHE_TYPE', 'q8_0'))) {
+        if (-not [Environment]::GetEnvironmentVariable($kv[0], 'User')) { [Environment]::SetEnvironmentVariable($kv[0], $kv[1], 'User') }
+      }
+      Info "graphics card found ($gpuMb MB): the AI model runs on it"
+    } else { Info 'no graphics card found: the small, fast AI model runs on the processor' }
     $up = { try { (Invoke-WebRequest 'http://127.0.0.1:11434/api/version' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } }
     $srv = $null
     if (-not (& $up)) {
       $srv = Start-Process -FilePath $exe -ArgumentList 'serve' -WindowStyle Hidden -PassThru
       for ($i = 0; $i -lt 30 -and -not (& $up); $i++) { Start-Sleep 1 }
     }
-    Info 'downloading the AI model (qwen3:4b-instruct)...'
+    Info "downloading the AI model ($model, $modelSize)..."
     # Through Ollama's own API, which reports how far it is, one line per
     # percent (the command line's progress bar redraws one line and would
     # show nothing in the setup window until the end).
     $pulled = $false
     try {
       $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, 'http://127.0.0.1:11434/api/pull')
-      $req.Content = New-Object System.Net.Http.StringContent('{"model":"qwen3:4b-instruct","stream":true}', [Text.Encoding]::UTF8, 'application/json')
+      $req.Content = New-Object System.Net.Http.StringContent("{`"model`":`"$model`",`"stream`":true}", [Text.Encoding]::UTF8, 'application/json')
       $res = $http.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
       $rd = New-Object IO.StreamReader($res.Content.ReadAsStreamAsync().Result)
       $shown = ''
@@ -333,9 +349,9 @@ if (Want 'Brain') {
       }
       $rd.Close()
     } catch { Info "Ollama's API did not answer: $($_.Exception.Message)" }
-    if (-not $pulled) { & $exe pull qwen3:4b-instruct 2>&1 | Out-Host; $pulled = ($LASTEXITCODE -eq 0) }
+    if (-not $pulled) { & $exe pull $model 2>&1 | Out-Host; $pulled = ($LASTEXITCODE -eq 0) }
     if ($pulled) { Ok 'AI model ready (M.O.R.P.H.A. starts Ollama only when it is needed)' }
-    else { Problem 'The AI model could not be downloaded, so M.O.R.P.H.A. cannot answer yet. Run:  ollama pull qwen3:4b-instruct' }
+    else { Problem "The AI model could not be downloaded, so M.O.R.P.H.A. cannot answer yet. Run:  ollama pull $model" }
     if ($srv) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue }
   } else { Problem 'Ollama is not installed, so M.O.R.P.H.A. cannot answer yet. Get it from https://ollama.com, then run the setup file again.' }
 }

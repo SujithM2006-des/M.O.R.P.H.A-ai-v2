@@ -1,6 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pickGroups } from '../bridge/engine-free.mjs'
+import { currencyCode } from '../bridge/extras.mjs'
+
+test('currency names a small model may send become codes', () => {
+  assert.equal(currencyCode('US dollars'), 'USD')
+  assert.equal(currencyCode('Indian rupees'), 'INR')
+  assert.equal(currencyCode('euros'), 'EUR')
+  assert.equal(currencyCode('Australian dollar'), 'AUD')
+  assert.equal(currencyCode('gbp'), 'GBP')
+  assert.equal(currencyCode('JPY'), 'JPY')
+})
 
 // Stand-in groups with the rough token sizes of the real ones.
 const groups = {

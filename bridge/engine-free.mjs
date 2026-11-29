@@ -7,11 +7,11 @@
  *
  * The key comes from ~/.jarvis/keys.json (read by brain.mjs), as the app does.
  */
-import { generateText, streamText, stepCountIs, tool } from 'ai'
+import { generateText, jsonSchema, streamText, stepCountIs, tool } from 'ai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
 import { brainState, readKeys } from './brain.mjs'
-import { installedModels, startOllama } from './ollama.mjs'
+import { hasGpu, installedModels, startOllama } from './ollama.mjs'
 import { pcServer } from './pc.mjs'
 import { assistantServer } from './assistant.mjs'
 import { chromeServer } from './chrome.mjs'
@@ -36,6 +36,7 @@ export async function writeText(instruction) {
       model: freeModel(),
       system: 'Write only the text requested, ready to use as it is. No preface, no quotes.',
       prompt: instruction,
+      providerOptions: NO_THINKING,
     })
     return r.text.trim() || null
   } catch {
@@ -66,9 +67,9 @@ export function freeModel() {
   // JARVIS_ENGINE=ollama: the local model (no daily limit; slower, weaker at tools).
   if (process.env.JARVIS_ENGINE === 'ollama') {
     const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama' })
-    // The installed model brain.mjs picked (qwen3:4b-instruct first, the one the
-    // installer downloads), else that one by name.
-    return local(process.env.JARVIS_OLLAMA_MODEL ?? brainState().model ?? 'qwen3:4b-instruct')
+    // The installed model brain.mjs picked (qwen3:4b-instruct with a graphics
+    // card, qwen3:0.6b without: the ones the installer downloads), else that one by name.
+    return local(process.env.JARVIS_OLLAMA_MODEL ?? brainState().model ?? (hasGpu() ? 'qwen3:4b-instruct' : 'qwen3:0.6b'))
   }
   const key = readKeys().openrouter?.key
   if (!key) throw new Error('No OpenRouter key saved: sign in to OpenRouter in Customize first.')
@@ -150,21 +151,82 @@ async function describeImage(data, hint) {
   }
 }
 
+/**
+ * Short tool descriptions, for the local model. On a PC without a graphics
+ * card, the model reads the prompt at a few hundred tokens a second, so the
+ * tools' descriptions were most of the wait (the screen panel's alone was
+ * 4,000 tokens). Each description is cut to its first sentence (at most 200
+ * characters) and each input's to 90; the full rules still check the input
+ * before the tool runs. JARVIS_LEAN_TOOLS=0 sends the full descriptions.
+ */
+const leanTools = () =>
+  process.env.JARVIS_LEAN_TOOLS ? process.env.JARVIS_LEAN_TOOLS === '1' : (process.env.JARVIS_ENGINE ?? 'ollama') === 'ollama'
+
+/** As many whole sentences as fit in `max` characters (the first one cut if it alone is longer). */
+function shorten(text, max) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (s.length <= max) return s
+  const sentences = s.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) ?? [s]
+  let out = ''
+  for (const one of sentences) {
+    if ((out + one).trim().length > max) break
+    out += one
+  }
+  out = out.trim()
+  if (!out) out = s.slice(0, max - 1).replace(/\s\S*$/, '') + '…'
+  return out
+}
+
+/** With the local model, a long tool result is cut: reading it back cost minutes on a CPU. */
+const RESULT_MAX = 2500
+function trimResult(text) {
+  if (!leanTools() || text.length <= RESULT_MAX) return text
+  return `${text.slice(0, RESULT_MAX)}\n(${text.length - RESULT_MAX} more characters not shown)`
+}
+
+function leanSchema(js) {
+  if (Array.isArray(js)) return js.map(leanSchema)
+  if (!js || typeof js !== 'object') return js
+  const out = {}
+  for (const [k, v] of Object.entries(js)) {
+    if (k === '$schema') continue
+    out[k] = k === 'description' ? shorten(v, 90) : leanSchema(v)
+  }
+  return out
+}
+
+/** The description and input schema a tool is sent with, as the model sees them. */
+function toolSpec(d) {
+  const shape = z.object(d.inputSchema)
+  if (!leanTools()) return { description: d.description, schema: shape, json: z.toJSONSchema(shape) }
+  const json = leanSchema(z.toJSONSchema(shape))
+  return { description: shorten(d.description, 200), schema: jsonSchema(json), json, shape }
+}
+
 /** Morpha's tool definitions (name, description, zod shape, handler) as AI SDK tools. */
 export function toAiTools(defs) {
   const out = {}
   for (const d of defs) {
+    const spec = toolSpec(d)
     out[d.name] = tool({
-      description: d.description,
-      inputSchema: z.object(d.inputSchema),
-      execute: async (args) => {
+      description: spec.description,
+      inputSchema: spec.schema,
+      execute: async (raw) => {
+        // Short schema sent: the input is checked here against the full one,
+        // with its defaults, as before.
+        let args = raw
+        if (spec.shape) {
+          const parsed = spec.shape.safeParse(raw ?? {})
+          if (!parsed.success) return `Error: the input does not fit ${d.name}: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; ')}`
+          args = parsed.data
+        }
         const r = await d.handler(args, {})
         const parts = []
         for (const c of r?.content ?? []) {
           if (c.type === 'image' && c.data) parts.push(await describeImage(c.data, parts.join(' ')))
           else if (c.text) parts.push(c.text)
         }
-        const text = parts.join('\n').trim()
+        const text = trimResult(parts.join('\n').trim())
         return r?.isError ? `Error: ${text}` : text || 'done'
       },
     })
@@ -216,10 +278,10 @@ function groupsFor(ctx) {
   }
   const groups = {}
   for (const [name, server] of Object.entries(servers)) {
-    const chars = server.tools.reduce(
-      (n, t) => n + t.name.length + t.description.length + JSON.stringify(z.toJSONSchema(z.object(t.inputSchema))).length,
-      0,
-    )
+    const chars = server.tools.reduce((n, t) => {
+      const spec = toolSpec(t)
+      return n + t.name.length + spec.description.length + JSON.stringify(spec.json).length
+    }, 0)
     groups[name] = { tools: toAiTools(server.tools), tokens: Math.round(chars / 3.5) }
   }
   builtGroups.set(ctx, groups)
@@ -289,16 +351,32 @@ const HINTS = {
   vision: 'looking through the camera: look (one picture) or watch (a few seconds)',
 }
 
-function systemFor(names) {
-  const hints = names.filter((n) => HINTS[n]).map((n) => `- ${HINTS[n]}`)
-  return (
-    'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
-    'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
-    'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
-    'Answer briefly.' +
-    (hints.length ? `\nThis request is about:\n${hints.join('\n')}` : '')
-  )
+/**
+ * The instructions stay the same for every question, and the hints go with the
+ * question, after the tools: Ollama then reuses the part of the prompt it has
+ * already read (instructions and tools) when the next question needs the same
+ * tools, which on a CPU is most of the wait.
+ */
+const SYSTEM =
+  'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
+  'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
+  'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
+  'Answer briefly. Never repeat a long tool result (a list of files, search results, a page): ' +
+  'give its gist in one or two sentences, such as how many items and the few that matter.'
+
+/** The always-on group's hint: only when the question is about it. */
+const ASSISTANT_HINT =
+  'reminders, timers, what you remember, weather, location: the assistant tools (list_reminders, set_reminder, cancel_reminder, recall, remember, weather). Check with them; do not guess'
+
+function promptFor(question, names) {
+  const words = String(question).replace(/^\[Local time:[^\]]*\]\s*/, '').toLowerCase()
+  const aboutAssistant = ROUTES.find(([n]) => n === 'assistant')[1].test(words)
+  const hints = [...(aboutAssistant ? [ASSISTANT_HINT] : []), ...names.filter((n) => HINTS[n]).map((n) => HINTS[n])].map((h) => `- ${h}`)
+  return hints.length ? `${question}\n\n(This request is about:\n${hints.join('\n')})` : question
 }
+
+/** No hidden reasoning before the answer: qwen3's small models think by default, which took seconds per step. */
+const NO_THINKING = { ollama: { reasoningEffort: 'none' } }
 
 /** The tools for one question: the always-on ones plus the groups it needs. */
 export function toolsFor(question, ctx = NO_WINDOW) {
@@ -321,16 +399,30 @@ export function isLimit(err) {
  * A usage limit is not an error: it returns { limited: true } with a sentence
  * the app can show, so the caller can move to another model.
  */
-export async function ask(question, ctx = NO_WINDOW) {
-  try {
-    const picked = toolsFor(question, ctx)
-    const r = await generateText({
+/** What is sent to the model for one question (the same for ask and askStreaming). */
+export function requestFor(question, ctx = NO_WINDOW) {
+  const picked = toolsFor(question, ctx)
+  return {
+    names: picked.names,
+    options: {
       model: freeModel(),
       tools: picked.tools,
       stopWhen: stepCountIs(4),
-      system: systemFor(picked.names),
-      prompt: question,
-    })
+      system: SYSTEM,
+      prompt: promptFor(question, picked.names),
+      providerOptions: NO_THINKING,
+      // The local model writes about 10 words a second on a CPU: a long answer
+      // was minutes. Spoken answers are short anyway.
+      // Temperature 0: the small model takes its most likely tool every time,
+      // instead of now and then none.
+      ...(leanTools() ? { maxOutputTokens: 400, temperature: 0 } : {}),
+    },
+  }
+}
+
+export async function ask(question, ctx = NO_WINDOW) {
+  try {
+    const r = await generateText(requestFor(question, ctx).options)
     return { limited: false, text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
   } catch (err) {
     if (isLimit(err)) {
@@ -347,16 +439,9 @@ export async function ask(question, ctx = NO_WINDOW) {
  */
 export async function askStreaming(question, send, signal, ctx = NO_WINDOW) {
   try {
-    const picked = toolsFor(question, ctx)
-    console.log(`[jarvis] tools for this question: ${picked.names.join(', ')}`)
-    const r = streamText({
-      model: freeModel(),
-      tools: picked.tools,
-      abortSignal: signal,
-      stopWhen: stepCountIs(4),
-      system: systemFor(picked.names),
-      prompt: question,
-    })
+    const req = requestFor(question, ctx)
+    console.log(`[jarvis] tools for this question: ${req.names.join(', ')}`)
+    const r = streamText({ ...req.options, abortSignal: signal })
     let text = ''
     for await (const part of r.fullStream) {
       if (part.type === 'text-delta') {

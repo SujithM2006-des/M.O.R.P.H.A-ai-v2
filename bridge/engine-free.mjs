@@ -7,7 +7,7 @@
  *
  * The key comes from ~/.jarvis/keys.json (read by brain.mjs), as the app does.
  */
-import { generateText, stepCountIs, tool } from 'ai'
+import { generateText, streamText, stepCountIs, tool } from 'ai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
 import { readKeys } from './brain.mjs'
@@ -145,6 +145,47 @@ export async function ask(question) {
     if (isLimit(err)) {
       return { limited: true, text: `${MODEL} has reached its usage limit for now. Try again later, or pick another model.`, calls: [] }
     }
+    throw err
+  }
+}
+
+/**
+ * The same question, streamed in the window's own message format: { type:'text', delta }
+ * as the words come, { type:'tool', name } for each tool used, and { type:'done', text }
+ * at the end. The window reads these exactly as it reads the Claude engine's messages.
+ */
+export async function askStreaming(question, send) {
+  try {
+    const r = streamText({
+      model: freeModel(),
+      tools: { ...tools, ...pcAiTools() },
+      stopWhen: stepCountIs(4),
+      system:
+        'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
+        'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
+        'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
+        'Answer briefly.',
+      prompt: question,
+    })
+    let text = ''
+    for await (const part of r.fullStream) {
+      if (part.type === 'text-delta') {
+        const delta = part.text ?? part.delta ?? ''
+        text += delta
+        send({ type: 'text', delta })
+      } else if (part.type === 'tool-call') {
+        send({ type: 'tool', name: part.toolName })
+      }
+    }
+    send({ type: 'done', text })
+    return { limited: false, text }
+  } catch (err) {
+    if (isLimit(err)) {
+      const text = `${MODEL} has reached its usage limit for now. Try again later, or pick another model.`
+      send({ type: 'done', text })
+      return { limited: true, text }
+    }
+    send({ type: 'done', text: `The automation engine failed: ${String(err.message ?? err).split('\n')[0]}` })
     throw err
   }
 }

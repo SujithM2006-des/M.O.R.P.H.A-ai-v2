@@ -10,7 +10,7 @@
 import { generateText, streamText, stepCountIs, tool } from 'ai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
-import { readKeys } from './brain.mjs'
+import { brainState, readKeys } from './brain.mjs'
 import { pcServer, pcToolDefs } from './pc.mjs'
 import { assistantServer, assistantToolDefs } from './assistant.mjs'
 import { chromeServer, chromeToolDefs } from './chrome.mjs'
@@ -56,7 +56,9 @@ export function freeModel() {
   // JARVIS_ENGINE=ollama: the local model (no daily limit; slower, weaker at tools).
   if (process.env.JARVIS_ENGINE === 'ollama') {
     const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama' })
-    return local(process.env.JARVIS_OLLAMA_MODEL ?? 'qwen3:1.7b')
+    // The installed model brain.mjs picked (qwen3:4b-instruct first, the one the
+    // installer downloads), else that one by name.
+    return local(process.env.JARVIS_OLLAMA_MODEL ?? brainState().model ?? 'qwen3:4b-instruct')
   }
   const key = readKeys().openrouter?.key
   if (!key) throw new Error('No OpenRouter key saved: sign in to OpenRouter in Customize first.')
@@ -186,7 +188,7 @@ export async function ask(question) {
 /**
  * The same question, streamed in the window's own message format: { type:'text', delta }
  * as the words come, { type:'tool', name } for each tool used, and { type:'done', text }
- * at the end. The window reads these exactly as it reads the Claude engine's messages.
+ * at the end.
  */
 export async function askStreaming(question, send, signal) {
   try {

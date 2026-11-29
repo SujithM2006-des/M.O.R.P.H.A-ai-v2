@@ -5,13 +5,12 @@
  * from Google News' RSS feeds — top stories, world, India, business,
  * technology, science, health, sports, entertainment — and stored on this PC
  * (~/.jarvis/news/<date>.json, kept 30 days). So JARVIS knows what is going
- * on with any brain — Claude, Gemini, OpenRouter or the local model —
+ * on with any brain — Gemini, OpenRouter or the local model —
  * and even offline, as of the last update.
  *
  * Today's top headlines also ride along in the system prompt (a few per
  * sector), so "what's happening today?" needs no tool at all. The tools here
- * list and search everything stored. (On Claude, WebSearch/WebFetch still
- * read the full articles and anything else live.)
+ * list and search everything stored.
  */
 
 import { createSdkMcpServer, tool } from './sdk-shim.mjs'
@@ -152,7 +151,7 @@ export function newsPrompt(perSector = 2) {
   const newest = Math.max(...items.map((n) => n.at))
   return (
     `\nToday's news (headlines, updated ${ago(newest)}; use news_headlines / news_search for more, ` +
-    `and on Claude WebSearch for full stories — never invent details beyond a headline):\n` +
+    `and web_search for full stories — never invent details beyond a headline):\n` +
     lines.join('\n') +
     '\n'
   )

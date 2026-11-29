@@ -180,9 +180,9 @@ if (Want 'Packages') {
   } else { Problem 'Skipped the packages: Node.js is missing.' }
 }
 
-# Python: voice, documents, charts, the free AI accounts (LiteLLM).
+# Python: voice, documents, charts.
 if (Want 'Python') {
-  Step 'Python (voice, documents, free AI accounts)'
+  Step 'Python (voice, documents, charts)'
   # Python 3.11 is what M.O.R.P.H.A. is built and tested on; 3.12 also works for
   # its packages (the lock files carry its checksums too), so it is used if
   # 3.11 cannot be installed. (3.10 is too old for some of today's packages.)

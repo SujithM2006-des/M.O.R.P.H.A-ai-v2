@@ -72,8 +72,8 @@ async function connect() {
 }
 
 /**
- * JARVIS's own Chrome window, for browsing on the user's behalf when their own
- * Chrome (the Claude extension) is not available: started if need be, and
+ * JARVIS's own Chrome window, for browsing on the user's behalf when needed:
+ * started if need be, and
  * connected. The caller closes the connection (the window stays open).
  */
 export async function ownBrowser() {

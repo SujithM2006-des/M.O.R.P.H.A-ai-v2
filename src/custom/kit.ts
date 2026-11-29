@@ -233,8 +233,6 @@ export type Profile = {
   theme: string
   /** The centre orb's design (see orbs.tsx). */
   orb: string
-  /** Gmail, Calendar & Drive through the claude.ai account (off by default: costs usage). */
-  connectors?: boolean
   /** Ask before closing an app or sending a file to the Recycle Bin (on unless switched off). */
   askFirst?: boolean
   features: Record<string, boolean>
@@ -604,8 +602,8 @@ const post = (path: string, body?: unknown) =>
 /**
  * Send a typed request, exactly as if it were spoken — to this window only.
  * It used to go through the bridge, which hands typed requests to every open
- * window, so with two open (or a browser tab too) each one answered it and
- * Claude was paid twice. The bridge is the fallback for when this window
+ * window, so with two open (or a browser tab too) each one answered it. The
+ * bridge is the fallback for when this window
  * cannot take it itself (still starting).
  */
 export const ask = (text: string): Promise<boolean> => {

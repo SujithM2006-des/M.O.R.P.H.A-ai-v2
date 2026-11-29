@@ -1050,9 +1050,8 @@ function resets(at?: string | null): string | null {
 }
 
 /**
- * Model usage, like the Claude app's usage page: for every connected AI, how
- * much of each limit is used (Claude's 5-hour and weekly windows; OpenRouter's
- * daily requests), when it resets, and the tokens Jarvis used on it
+ * Model usage: for every connected AI, how much of each limit is used
+ * (OpenRouter's daily requests), when it resets, and the tokens Jarvis used on it
  * today or this week. NOW = answering; RESTING = hit its limit, Auto moved on.
  */
 function ModelUsage({ i }: { i: number }) {
@@ -1304,8 +1303,8 @@ function MicButton({ muted, listening }: { muted: boolean; listening: boolean })
 /** The model dropdown, left of the text box: Auto, or one AI to think with. */
 function BrainPick() {
   const b = useBrains()
-  // Phone width: the menu is about 100 px wide, and "Auto · Claude" was cut
-  // to "Auto · Cl…". Just the names there; the full text is in the tooltip.
+  // Phone width: the menu is about 100 px wide, and "Auto · OpenRouter" was
+  // cut short. Just the names there; the full text is in the tooltip.
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 680px)').matches)
   useEffect(() => {
     const m = window.matchMedia('(max-width: 680px)')
@@ -1324,7 +1323,7 @@ function BrainPick() {
             {o.label}
             {o.unavailable && !narrow ? ` · ${o.unavailable}` : ''}
             {/* Picked but not ready: say who is really answering. It used to
-                show only "OpenRouter" while Claude answered, unannounced. */}
+                show only the picked model while another answered, unannounced. */}
             {fellBack && o.id === b.choice && !narrow ? ` → ${b.activeLabel}` : ''}
           </option>
         ))}

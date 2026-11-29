@@ -245,7 +245,7 @@ function Core({ s }: { s: Status | null }) {
 
 function Linked() {
   const connected = useStore((st) => st.connected)
-  const short = (c: string) => c.replace(/^claude\.ai\s+/i, '').replace(/^jarvis_?/i, '') || 'core'
+  const short = (c: string) => c.replace(/^jarvis_?/i, '') || 'core'
   return (
     <Panel title="Linked systems" code={pad(connected.length)}>
       <div className="tl-links">

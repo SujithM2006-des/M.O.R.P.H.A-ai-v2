@@ -16,7 +16,7 @@
  *                    music, add a voiceover, join clips — with ffmpeg
  *
  * Gemini does the images, voices and Veo video whichever brain is answering
- * (Claude stays in charge and calls these tools). ffmpeg does the editing,
+ * (the answering model calls these tools). ffmpeg does the editing,
  * on this PC. Outputs: Videos\Jarvis, Pictures\Jarvis, Music\Jarvis.
  */
 

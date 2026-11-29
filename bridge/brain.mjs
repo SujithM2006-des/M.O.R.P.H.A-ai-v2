@@ -1,17 +1,12 @@
 /**
- * Which brain JARVIS thinks with: Claude over the internet, or a local model
- * in Ollama when the internet is gone.
- *
- * The Agent SDK talks to whatever speaks Anthropic's Messages API, and Ollama
- * does (http://127.0.0.1:11434). So going offline is the same agent with a
- * different address and model — plus a smaller tool set and a shorter brief,
- * because a small local model chokes on the full ones.
+ * Which brain JARVIS thinks with: whether the internet is up, which local
+ * model in Ollama is installed, and the free AI accounts (keys) saved in setup.
  *
  * Checked every 15 s by server.mjs; when the answer changes it drops the
- * windows' connections so each reconnects onto a session with the new brain.
+ * windows' connections so each reconnects onto the new brain.
  */
 
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { installedModels } from './ollama.mjs'
@@ -37,7 +32,7 @@ const PREFERRED = [
 let state = { online: true, model: null, models: [], checkedAt: 0 }
 
 /**
- * Is Anthropic's API reachable? Any HTTP answer counts; only no route does not.
+ * Is the internet reachable? Any HTTP answer counts; only no route does not.
  * JARVIS_BRAIN=local or =cloud forces the answer (to try offline mode while
  * online, or to never fall back).
  */
@@ -60,7 +55,7 @@ async function online() {
       () => true,
       () => Promise.reject(new Error('unreachable')),
     )
-  return Promise.any([reach('https://api.anthropic.com'), reach('https://www.gstatic.com/generate_204')]).then(
+  return Promise.any([reach('https://www.gstatic.com/generate_204'), reach('https://www.cloudflare.com/cdn-cgi/trace')]).then(
     () => true,
     () => false,
   )
@@ -111,56 +106,27 @@ export async function checkBrain() {
 export const brainState = () => state
 
 // ---------------------------------------------------------------------------
-// Providers: which AI answers. Claude directly; Gemini and OpenRouter
-// through LiteLLM (bridge/litellm.mjs), which speaks the same API as Claude to
-// the agent and translates; the local model through Ollama.
+// Providers: which AI answers. Gemini and OpenRouter with a free key; the
+// local model through Ollama.
 // ---------------------------------------------------------------------------
 
 export const PROVIDERS = {
-  claude: { label: 'Claude', needs: 'internet' },
-  // All three have free keys, easy to get (sign in with Google, no card).
-  // Models are retired often (gemini-2.5-flash already was, for new users), so:
-  // Gemini uses Google's always-current alias; OpenRouter picks a model
-  // when the translator starts (litellm.mjs resolveModels), from what the
-  // provider offers that day. A "model" in keys.json overrides either way.
-  // The newest "gemini-N-flash" the key offers (the -latest alias was slow,
-  // measured), thinking kept minimal: 5 s instead of 30+ for a short reply.
+  // Both have free keys, easy to get (sign in with Google, no card).
+  // The free engine picks the model (bridge/engine-free.mjs).
   gemini: { label: 'Gemini', needs: 'key', model: 'auto', prefix: 'gemini/' },
   // Free (":free") models only: paid ones fail on a free account.
   openrouter: { label: 'OpenRouter', needs: 'key', model: 'auto', prefix: 'openrouter/' },
   local: { label: 'Local', needs: 'ollama' },
 }
 /**
- * Best first: the order Auto tries them in. After Claude, the ones that can
- * use every tool: OpenRouter (free Nemotron) answered with a tool in 4.5 s,
- * Gemini in 38 s while Google's free tier was busy. Local last: the offline model.
+ * Best first: the order Auto tries them in. OpenRouter (free Nemotron)
+ * answered with a tool in 4.5 s, Gemini in 38 s while Google's free tier was
+ * busy. Local last: the offline model.
  */
-export const ORDER = ['claude', 'openrouter', 'gemini', 'local']
+export const ORDER = ['openrouter', 'gemini', 'local']
 
 const KEYS_FILE = join(homedir(), '.jarvis', 'keys.json')
 const CHOICE_FILE = join(homedir(), '.jarvis', 'brain-choice')
-/**
- * Set by the Disconnect button on the Claude card: Morpha stops using Claude
- * (the free AIs answer) without signing out of Claude Code, so a sign-in is
- * still there to reconnect. Only this file is written; Claude's login is not.
- */
-const CLAUDE_OFF_FILE = join(homedir(), '.jarvis', 'claude-off')
-
-export function claudeOff() {
-  try {
-    return readFileSync(CLAUDE_OFF_FILE, 'utf8') === '1'
-  } catch {
-    return false
-  }
-}
-
-/** Turn Claude off or on for Morpha. Takes effect at once. */
-export function setClaudeOff(off) {
-  mkdirSync(join(homedir(), '.jarvis'), { recursive: true })
-  if (off) writeFileSync(CLAUDE_OFF_FILE, '1')
-  else rmSync(CLAUDE_OFF_FILE, { force: true })
-  loginCache = { at: 0, value: null }
-}
 
 /**
  * API keys, from ~/.jarvis/keys.json — this PC only, never in the repository.
@@ -261,49 +227,6 @@ export function markExhausted(id, minutes = 30) {
 }
 const isExhausted = (id) => (exhausted.get(id) ?? 0) > Date.now()
 
-let proxyUp = () => false
-/** server.mjs tells this how to know whether LiteLLM is running. */
-export function setProxyCheck(fn) {
-  proxyUp = fn
-}
-
-/**
- * Is Claude signed in on this PC (a Claude subscription through Claude Code,
- * or an API key)? Jarvis works without it — Gemini and OpenRouter are
- * free, and the local model needs no account — so when it isn't, Auto skips
- * Claude instead of sending every question to a login that isn't there.
- *
- * Claude Code keeps its login in ~/.claude/.credentials.json on Windows and
- * Linux (CLAUDE_CONFIG_DIR moves it). macOS keeps it in the Keychain, which
- * can't be read here, so there it counts as signed in, and a failed answer
- * (an auth error) is what moves Jarvis on. Read at most every 30 s.
- */
-let loginCache = { at: 0, value: null }
-export function claudeLogin() {
-  // Turned off on the Claude card: not used, whatever the sign-in says.
-  if (claudeOff()) return { signedIn: false, plan: null, expired: false, off: true }
-  if (loginCache.value && Date.now() - loginCache.at < 30_000) return loginCache.value
-  let value
-  if (process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-    value = { signedIn: true, plan: 'API key' }
-  } else if (process.platform === 'darwin') {
-    value = { signedIn: true, plan: null }
-  } else {
-    try {
-      const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-      const o = JSON.parse(readFileSync(join(dir, '.credentials.json'), 'utf8')).claudeAiOauth
-      const ended = Boolean(o?.refreshTokenExpiresAt && Number(o.refreshTokenExpiresAt) < Date.now())
-      value = o?.accessToken || o?.refreshToken
-        ? { signedIn: !ended, plan: o.subscriptionType ?? null, expired: ended }
-        : { signedIn: false, plan: null }
-    } catch {
-      value = { signedIn: false, plan: null }
-    }
-  }
-  loginCache = { at: Date.now(), value }
-  return value
-}
-
 /** Can this provider answer right now? "" if yes, else why not. */
 export function unavailable(id) {
   const p = PROVIDERS[id]
@@ -312,12 +235,7 @@ export function unavailable(id) {
   // long reason was cut off there.
   if (p.needs === 'ollama') return state.model ? '' : 'not installed'
   if (!state.online) return 'offline'
-  if (id === 'claude' && claudeOff()) return 'turned off'
-  if (id === 'claude' && !claudeLogin().signedIn) return claudeLogin().expired ? 'sign in again' : 'not signed in'
-  if (p.needs === 'key') {
-    if (!readKeys()[id]?.key) return 'not connected'
-    if (!proxyUp()) return 'starting'
-  }
+  if (p.needs === 'key' && !readKeys()[id]?.key) return 'not connected'
   return ''
 }
 
@@ -360,16 +278,9 @@ export function whyNot() {
   const label = PROVIDERS[id]?.label ?? id
   const why = unavailable(id)
   const tail = ' Pick another model beside the text box, or Auto to let me switch by myself.'
-  if (why === 'not signed in' || why === 'sign in again') {
-    return (
-      `You've picked Claude, but Claude isn't available on your current plan: it needs a Claude Pro or Max ` +
-      `plan signed in to Claude Code (the free Claude plan can't be used this way).` + tail
-    )
-  }
   if (why === 'not connected') return `You've picked ${label}, but it isn't connected yet — sign in to it in Customize, AI accounts.` + tail
   if (why === 'not installed') return `You've picked the local model, but none is installed on this PC.` + tail
   if (why === 'offline') return `You've picked ${label}, but the internet is down.` + tail
-  if (why === 'starting') return `${label} is still starting up — ask again in a few seconds.`
   const wait = restingFor(id)
   if (wait) {
     return `${label}'s limit on your current plan is reached; it should be back in about ${wait} minute${wait === 1 ? '' : 's'}.` + tail
@@ -392,9 +303,6 @@ export function brainsInfo() {
   }
 }
 
-/** The model name LiteLLM serves a provider under (see litellm.mjs). */
-export const proxyModel = (id) => `jarvis-${id}`
-
 /** Run on the local model now? */
 export const isLocalBrain = () => currentBrain() === 'local'
 
@@ -404,18 +312,6 @@ export const isLocalBrain = () => currentBrain() === 'local'
  * with no local model.
  */
 export const brainMode = () => (state.online ? 'cloud' : state.model ? 'local' : 'none')
-
-/** Environment for the agent's process when it runs on Ollama. */
-export function localEnv() {
-  return {
-    ...process.env,
-    ANTHROPIC_BASE_URL: OLLAMA_URL,
-    ANTHROPIC_AUTH_TOKEN: 'ollama',
-    ANTHROPIC_API_KEY: '',
-    // Its title/summary side-requests would go to the same small model; skip them.
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-  }
-}
 
 /**
  * Offline answers that need no model at all — the local one takes tens of

@@ -6,9 +6,6 @@
 // JARVIS. Every check degrades to a single friendly line if something is not
 // there, and the script always exits 0 — it is advice, not a gate.
 
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 
 const tick = '  ok  ';
 const warn = ' note ';
@@ -34,44 +31,25 @@ try {
   line(warn, 'Could not read the Node.js version. JARVIS needs Node 20 or newer.');
 }
 
-// --- ~/.claude.json and MCP servers --------------------------------------
-const claudeJsonPath = join(homedir(), '.claude.json');
-let mcpCount = 0;
+// --- The local model (Ollama) --------------------------------------------
+// JARVIS thinks with a free model on this PC, so this is the one that matters.
 try {
-  const raw = readFileSync(claudeJsonPath, 'utf8');
-  let parsed = {};
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    parsed = {};
-  }
-  const servers = parsed && typeof parsed.mcpServers === 'object' && parsed.mcpServers ? parsed.mcpServers : {};
-  mcpCount = Object.keys(servers).length;
-  if (mcpCount > 0) {
-    line(tick, `~/.claude.json found with ${mcpCount} MCP server${mcpCount === 1 ? '' : 's'} configured.`);
+  const r = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(3000) });
+  const models = ((await r.json()).models ?? []).map((m) => String(m.name)).filter((m) => !/embed/i.test(m));
+  if (models.length) {
+    line(tick, `Ollama is running with ${models.length} model${models.length === 1 ? '' : 's'}: ${models.join(', ')}.`);
   } else {
-    line(info, '~/.claude.json found, but no MCP servers are configured yet. JARVIS still answers and drives its own interface.');
+    line(warn, 'Ollama is running but has no model yet. Run:  ollama pull qwen3:4b-instruct');
   }
 } catch {
-  line(info, '~/.claude.json not found yet. It appears once you run `claude` and log in. JARVIS works without any MCP servers.');
+  line(info, 'Ollama is not running (JARVIS starts it when needed). If it is not installed: https://ollama.com,');
+  line(info, '  then:  ollama pull qwen3:4b-instruct');
 }
 
-// --- ElevenLabs key (env or the elevenlabs MCP entry) --------------------
+// --- ElevenLabs key (optional) -------------------------------------------
 function findElevenLabsKey() {
   if (process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_API_KEY.trim()) {
     return 'environment (ELEVENLABS_API_KEY)';
-  }
-  try {
-    const raw = readFileSync(claudeJsonPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    const servers = parsed && parsed.mcpServers ? parsed.mcpServers : {};
-    const el = servers.elevenlabs;
-    const env = el && el.env ? el.env : {};
-    if (env.ELEVENLABS_API_KEY && String(env.ELEVENLABS_API_KEY).trim()) {
-      return 'the elevenlabs MCP server in ~/.claude.json';
-    }
-  } catch {
-    // ignore — no key discoverable
   }
   return null;
 }
@@ -87,7 +65,7 @@ if (elSource) {
 // --- How to run ----------------------------------------------------------
 console.log('');
 console.log('To run JARVIS, open two terminals:');
-console.log('  1)  npm run bridge      # the brain (Claude Code, headless)');
+console.log('  1)  npm run bridge      # the brain (the free engine)');
 console.log('  2)  npm run dev         # the face (open http://localhost:5173 in Chrome)');
 console.log('');
 console.log('Then click INITIALISE and say "Hey Jarvis".');

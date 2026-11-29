@@ -1,8 +1,7 @@
 /**
- * General skills, for every brain (Claude, Gemini, OpenRouter, local):
+ * General skills, for every brain (Gemini, OpenRouter, local):
  *
- *   web_search          search the web (DuckDuckGo) — Claude's own WebSearch
- *                       does not work through the other brains
+ *   web_search          search the web (DuckDuckGo)
  *   read_webpage        a web page as readable text
  *   run_python          calculations, data analysis, charts, conversions —
  *                       Python with numpy, pandas, matplotlib, openpyxl …

@@ -39,8 +39,6 @@ const DEFAULTS = {
   features: Object.fromEntries(FEATURES.map((f) => [f, true])),
   theme: 'blue',
   orb: 'reactor',
-  /** Gmail, Calendar & Drive (claude.ai account connectors): off — they cost usage on every request. */
-  connectors: false,
   /** Ask before closing an app or sending a file to the Recycle Bin (unless plainly asked to). */
   askFirst: true,
 }
@@ -90,7 +88,7 @@ export function saveProfile(input) {
   const theme = Object.hasOwn(THEMES, input?.theme) ? input.theme : 'blue'
   const features = Object.fromEntries(FEATURES.map((f) => [f, input?.features?.[f] !== false]))
   const orb = ORBS.includes(input?.orb) ? input.orb : 'reactor'
-  const out = { name, city: nameCase(clean(input?.city, 60)), assistant, features, theme, orb, connectors: input?.connectors === true, askFirst: input?.askFirst !== false }
+  const out = { name, city: nameCase(clean(input?.city, 60)), assistant, features, theme, orb, askFirst: input?.askFirst !== false }
   mkdirSync(join(homedir(), '.jarvis'), { recursive: true })
   writeFileSync(FILE, JSON.stringify(out, null, 2))
   return readProfile()

@@ -64,8 +64,6 @@ const THEMES: { id: string; label: string; hue: number; swatch: string }[] = [
 
 /** From the bridge's /accounts: connected or not (null: still checking), and sign-ins in progress. */
 type Accounts = Record<'gemini' | 'openrouter' | 'chatgpt', { connected: boolean | null }> & {
-  /** Claude through Claude Code: optional, Jarvis works on the free AIs without it. */
-  claude?: { connected: boolean; plan: string | null; expired: boolean; off?: boolean }
   running: boolean
   jobs: Record<string, { state: string; note: string }>
 }
@@ -235,18 +233,6 @@ export function Setup() {
         body: JSON.stringify({ [id]: null }),
       }).catch(() => {})
     }
-    await loadAccounts()
-    setLeaving('')
-  }
-  // Claude card: Disconnect stops Morpha using Claude; its Claude Code sign-in is
-  // kept, so Connect brings it back. Nothing is signed out of Claude itself.
-  const toggleClaude = async (off: boolean) => {
-    setLeaving(off ? 'claude' : 'claude-on')
-    await bfetch(`${BRIDGE_HTTP_URL}/accounts/claude`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ off }),
-    }).catch(() => {})
     await loadAccounts()
     setLeaving('')
   }
@@ -537,55 +523,11 @@ export function Setup() {
           <div className="su-field">
             <span>AI accounts</span>
             <small>
-              No Claude subscription needed: {who} thinks with Gemini or OpenRouter — all free — and uses Claude
-              too if you have it. Leave the model on Auto and it switches by itself when one is unavailable or at its
-              limit. ChatGPT draws story characters. A window opens to sign in; {who} sets up the rest. Nothing to copy or
-              paste.
+              No account or subscription needed: {who} thinks with a free AI model that runs on this PC. Gemini and
+              OpenRouter (also free) can be connected below, and ChatGPT draws story characters. A window opens to sign
+              in; {who} sets up the rest. Nothing to copy or paste.
             </small>
-            {/* Nothing to think with yet: say so plainly, before the list. */}
-            {accounts && !accounts.claude?.connected && !accounts.gemini?.connected && !accounts.openrouter?.connected && (
-              <p className="su-acc-need">
-                Sign in to at least one below — Gemini or OpenRouter is best (free, and they can use all of Morpha's tools).
-              </p>
-            )}
             <ul className="su-accounts">
-              {/* Claude: shown, not signed in from here (that's done in Claude Code). */}
-              <li className={accounts?.claude?.connected ? 'su-acc-on' : ''}>
-                <span className="su-acc-name">
-                  <b>Claude</b>
-                  <small>
-                    {accounts?.claude?.connected
-                      ? `Your Claude${accounts.claude.plan && accounts.claude.plan !== 'API key' ? ` ${accounts.claude.plan[0].toUpperCase()}${accounts.claude.plan.slice(1)}` : ''} plan, through Claude Code — used first on Auto`
-                      : accounts?.claude?.off
-                        ? 'Turned off here — the free AIs answer. Your Claude Code sign-in is kept, so Connect brings Claude back.'
-                        : accounts?.claude?.expired
-                          ? 'Signed out — sign in again in Claude Code to use it. Until then the free AIs answer.'
-                          : 'Optional. With a Claude plan, sign in once in Claude Code. Without it the free AIs answer.'}
-                  </small>
-                </span>
-                {leaving === 'claude' || leaving === 'claude-on' ? (
-                  <span className="su-acc-wait">
-                    <i />
-                    {leaving === 'claude' ? 'Disconnecting…' : 'Connecting…'}
-                  </span>
-                ) : accounts?.claude?.connected ? (
-                  <span className="su-acc-done">
-                    <span className="su-acc-ok">✓ Connected</span>
-                    <button type="button" className="su-acc-off" onClick={() => void toggleClaude(true)}>
-                      Disconnect
-                    </button>
-                  </span>
-                ) : accounts?.claude?.off ? (
-                  <span className="su-acc-done">
-                    <span className="su-acc-opt">Off</span>
-                    <button type="button" className="su-google" onClick={() => void toggleClaude(false)}>
-                      Connect
-                    </button>
-                  </span>
-                ) : (
-                  <span className="su-acc-opt">Optional</span>
-                )}
-              </li>
               {ACCOUNTS.map((a) => {
                 const job = accounts?.jobs?.[a.id]
                 const busy = job && (job.state === 'working' || job.state === 'waiting')
@@ -651,16 +593,6 @@ export function Setup() {
                   <small>{f.note}</small>
                 </label>
               ))}
-              {/* Off by default: their many tools are sent with every request. */}
-              <label className={`su-feat ${form.connectors ? 'su-on' : ''}`}>
-                <input type="checkbox" checked={form.connectors === true} onChange={(e) => set({ connectors: e.target.checked })} />
-                <b>Gmail, Calendar & Drive</b>
-                <small>
-                  {accounts?.claude && !accounts.claude.connected
-                    ? 'Needs a Claude plan (these come through your Claude account) — off without one'
-                    : 'Through your Claude account — uses more of your Claude usage'}
-                </small>
-              </label>
               <label className={`su-feat ${form.askFirst !== false ? 'su-on' : ''}`}>
                 <input type="checkbox" checked={form.askFirst !== false} onChange={(e) => set({ askFirst: e.target.checked })} />
                 <b>Ask before closing or deleting</b>

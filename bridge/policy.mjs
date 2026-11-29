@@ -14,7 +14,7 @@
  * consulted for every call: the CLI settles some itself before asking — a Read
  * inside the working directory, a shell command its classifier considers
  * read-only (`cat`, `ls`, `grep` …) — and those run without the callback ever
- * seeing them. Measured on @anthropic-ai/claude-agent-sdk 0.3.220 with a
+ * seeing them. Measured with a
  * canUseTool that denied everything: `Bash: cat ~/secret.txt` ran and its
  * output reached the model. A PreToolUse hook, by contrast, sees every call
  * before it runs, auto-approved or not, and its deny is final. So the bridge
@@ -214,7 +214,7 @@ export function decideTool(name, allowWrites = false) {
  * Passed as the SDK's `tools` option, which is a different thing from a
  * permission: a tool left out here is not in the model's context, so it can be
  * neither called nor talked into being called. Left to its default the SDK
- * offers the whole Claude Code set — thirty-odd tools, including scheduling
+ * offers its whole built-in set — thirty-odd tools, including scheduling
  * cloud agents, sending notifications, spawning subagents and asking questions
  * through a dialog nobody can see on a voice interface. Measured, their schemas
  * are about 10,000 input tokens on every turn, roughly 40% of JARVIS's context.

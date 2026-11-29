@@ -2,10 +2,10 @@
  * Model usage: how much each AI has been used, for the Model Usage box.
  *
  * Every finished answer adds its tokens to today's line for the AI that gave
- * it (Claude, Gemini, OpenRouter or the offline model); a limit hit is
+ * it (Gemini, OpenRouter or the offline model); a limit hit is
  * counted too. Kept in ~/.jarvis/usage.json, 30 days, nothing else.
  *
- *   { "days": { "2026-11-14": { "claude": { "requests": 12, "input": 3400,
+ *   { "days": { "2026-11-14": { "local": { "requests": 12, "input": 3400,
  *       "output": 910, "cached": 51000, "cost": 0.21, "limits": 0 } } } }
  */
 
@@ -54,9 +54,9 @@ function line(brain) {
   return (today[brain] ??= { requests: 0, input: 0, output: 0, cached: 0, cost: 0, limits: 0 })
 }
 
-/** One finished answer: its token counts (the SDK's `usage`) and cost. */
+/** One finished answer: its token counts (the model's `usage`) and cost. */
 export function recordUsage(brain, usage = {}, costUsd = null) {
-  const l = line(brain || 'claude')
+  const l = line(brain || 'free')
   l.requests += 1
   l.input += (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
   l.output += usage.output_tokens ?? 0
@@ -67,7 +67,7 @@ export function recordUsage(brain, usage = {}, costUsd = null) {
 
 /** A provider said its limit was reached. */
 export function recordLimit(brain) {
-  line(brain || 'claude').limits += 1
+  line(brain || 'free').limits += 1
   save()
 }
 

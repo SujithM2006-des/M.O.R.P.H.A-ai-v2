@@ -14,7 +14,7 @@ import { protectedProblem, resolveUserPath } from './pc.mjs'
  * a normal browser. Separate from the user's everyday Chrome profile, so the
  * two never fight over a lock.
  *
- * Driven with playwright-core rather than the Claude extension because sending
+ * Driven with playwright-core because sending
  * a file needs a real file chooser, which only a debugging-protocol driver can
  * fill.
  *

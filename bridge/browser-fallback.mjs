@@ -1,26 +1,21 @@
 /**
- * Browsing without the Claude extension.
+ * Browsing in JARVIS's own Chrome window.
  *
- * The chrome_* tools (bridge/chrome.mjs) drive the user's own Chrome through
- * the Claude for Chrome extension. When that is not running they used to fail,
- * and JARVIS could only say "the browser extension isn't running". Now the
- * same actions run in JARVIS's own Chrome window instead (the one he uses for
- * Gemini, Flow and ChatGPT, bridge/geminiweb.mjs): open a page, read it, take a
- * picture, scroll, click, type, fill a form, manage tabs.
+ * The chrome_* tools (bridge/chrome.mjs) run here, in the window JARVIS uses
+ * for Gemini, Flow and ChatGPT (bridge/geminiweb.mjs): open a page, read it,
+ * take a picture, scroll, click, type, fill a form, manage tabs.
  *
- * Replies have the extension's shape ({result: {content}} or {error}), so the
- * tools treat both the same. Tab ids here are small numbers of our own.
+ * Replies are {result: {content}} or {error}. Tab ids here are small numbers
+ * of our own.
  *
- * One difference the model is told about: that window is not signed in to the
- * user's everyday sites (their own Chrome is), so a page behind a login may ask
- * to sign in.
+ * The model is told: that window may not be signed in to a site yet, so a page
+ * behind a login may ask to sign in.
  */
 
 import { ownBrowser, showPage } from './geminiweb.mjs'
 
 const NOTE =
-  "(In JARVIS's own Chrome window — the user's Chrome extension isn't running. " +
-  "This window isn't signed in to the user's everyday sites, so a login page may appear; if it does, say so.)"
+  "(In JARVIS's own Chrome window. It may not be signed in to this site yet, so a login page may appear; if it does, say so.)"
 
 let browser = null
 let current = null
@@ -214,9 +209,6 @@ export async function fallbackCall(name, args = {}) {
             return error(`"${args.action}" isn't available in JARVIS's own window.`)
         }
       }
-      case 'read_console_messages':
-      case 'read_network_requests':
-        return error("Console and network reading need the user's own Chrome with the Claude extension.")
       default:
         return error(`"${name}" isn't available in JARVIS's own window.`)
     }

@@ -61,6 +61,8 @@ const KEY_CHECKS = {
 
 /** Setup's automatic keys: how each one is going ({state, note}). */
 const keyJobs = { running: false, jobs: {} }
+/** Free-engine replies in progress, by session: each can be stopped (the window's Stop). */
+const freeRuns = new Map()
 
 /** ChatGPT's sign-in in JARVIS's window, as last checked (null: not known yet). */
 // The last answer is kept on disk: with JARVIS's Chrome window closed it cannot
@@ -3495,7 +3497,11 @@ wss.on('connection', (socket) => {
       // question there instead of the Claude engine. Same reply format.
       if (process.env.JARVIS_FREE_ENGINE === '1') {
         const id = typeof msg.id === 'string' ? msg.id : null
-        askStreaming(text, (ev) => send({ ...ev, ask: id, session: sid })).catch((err) => console.log(`[jarvis] free engine: ${err.message}`))
+        const run = new AbortController()
+        freeRuns.set(sid, run)
+        askStreaming(text, (ev) => send({ ...ev, ask: id, session: sid }), run.signal)
+          .catch((err) => console.log(`[jarvis] free engine: ${err.message}`))
+          .finally(() => { if (freeRuns.get(sid) === run) freeRuns.delete(sid) })
         return
       }
       // No AI at all: Claude not signed in, no free AI connected, no local
@@ -3518,6 +3524,8 @@ wss.on('connection', (socket) => {
 
     if (msg.type === 'interrupt') {
       conversations.get(sessionOf(msg))?.interrupt()
+      // The free engine: stop its reply in this session, if one is running.
+      freeRuns.get(sessionOf(msg))?.abort()
     }
 
     // The window switched to (or opened) a chat: start its agent now, while

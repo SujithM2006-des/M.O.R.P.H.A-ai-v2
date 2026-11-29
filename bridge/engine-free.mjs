@@ -191,11 +191,12 @@ export async function ask(question) {
  * as the words come, { type:'tool', name } for each tool used, and { type:'done', text }
  * at the end. The window reads these exactly as it reads the Claude engine's messages.
  */
-export async function askStreaming(question, send) {
+export async function askStreaming(question, send, signal) {
   try {
     const r = streamText({
       model: freeModel(),
       tools: allAiTools(),
+      abortSignal: signal,
       stopWhen: stepCountIs(4),
       system:
         'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
@@ -214,9 +215,20 @@ export async function askStreaming(question, send) {
         send({ type: 'tool', name: part.toolName })
       }
     }
+    // Stopped from the window: the stream just ends, so say so in the reply.
+    if (signal?.aborted) {
+      const stopped = text ? `${text}\n\n(stopped)` : 'Stopped.'
+      send({ type: 'done', text: stopped })
+      return { limited: false, text: stopped }
+    }
     send({ type: 'done', text })
     return { limited: false, text }
   } catch (err) {
+    if (signal?.aborted) {
+      // Stopped on purpose (the window's Stop button): end the reply cleanly.
+      send({ type: 'done', text: 'Stopped.' })
+      return { limited: false, text: 'Stopped.' }
+    }
     if (isLimit(err)) {
       const text = `${MODEL} has reached its usage limit for now. Try again later, or pick another model.`
       send({ type: 'done', text })

@@ -39,6 +39,7 @@ import { naturalSay, naturalVoices, warmNaturalVoices } from './voices.mjs'
 warmNaturalVoices()
 import { claudeLogin, claudeOff, setClaudeOff, readChoice, whyNot, OFFLINE_PROMPT, PROVIDERS, brainMode, brainState, brainsInfo, checkBrain, currentBrain, localEnv, markExhausted, maskedKeys, proxyModel, quickAnswer, quickCommand, saveChoice, saveKeys, setProxyCheck, isLocalBrain } from './brain.mjs'
 import { PROXY_URL, proxyIsUp, proxyKey, startProxy } from './litellm.mjs'
+import { askStreaming } from './engine-free.mjs'
 import { newsPrompt, newsServer, startNews } from './news.mjs'
 import { PROMPT_CREATOR, creatorServer } from './creator.mjs'
 import { PROMPT_SKILLS, skillsServer } from './skills.mjs'
@@ -3490,6 +3491,13 @@ wss.on('connection', (socket) => {
         : tidyAttached(text.replace(/^\[.*?\]\s*/, '')).slice(0, 300)
       popupState.said = ''
       popupState.tool = ''
+      // The free engine (branch free-engine): JARVIS_FREE_ENGINE=1 sends every
+      // question there instead of the Claude engine. Same reply format.
+      if (process.env.JARVIS_FREE_ENGINE === '1') {
+        const id = typeof msg.id === 'string' ? msg.id : null
+        askStreaming(text, (ev) => send({ ...ev, ask: id, session: sid })).catch((err) => console.log(`[jarvis] free engine: ${err.message}`))
+        return
+      }
       // No AI at all: Claude not signed in, no free AI connected, no local
       // model. Say how to fix it instead of failing on a login that isn't there.
       // The model picked in the menu can't answer (not signed in, at its limit

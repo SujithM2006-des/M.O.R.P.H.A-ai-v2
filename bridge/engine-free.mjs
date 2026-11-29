@@ -37,6 +37,8 @@ export async function claudeWrite(instruction) {
 const MODEL = process.env.JARVIS_FREE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
 
 export function freeModel() {
+  // Default: the local model (no daily limit, no card). JARVIS_ENGINE picks another.
+  if (!process.env.JARVIS_ENGINE) process.env.JARVIS_ENGINE = 'ollama'
   // JARVIS_ENGINE=mistral: Mistral's hosted models (free plan, no card; needs MISTRAL_API_KEY).
   if (process.env.JARVIS_ENGINE === 'mistral') {
     const key = process.env.MISTRAL_API_KEY
@@ -54,7 +56,7 @@ export function freeModel() {
   // JARVIS_ENGINE=ollama: the local model (no daily limit; slower, weaker at tools).
   if (process.env.JARVIS_ENGINE === 'ollama') {
     const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama' })
-    return local(process.env.JARVIS_OLLAMA_MODEL ?? 'qwen3:4b-instruct')
+    return local(process.env.JARVIS_OLLAMA_MODEL ?? 'qwen3:1.7b')
   }
   const key = readKeys().openrouter?.key
   if (!key) throw new Error('No OpenRouter key saved: sign in to OpenRouter in Customize first.')

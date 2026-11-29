@@ -94,19 +94,39 @@ export function pcAiTools() {
   return out
 }
 
-/** Ask the free model a question; it may call tools along the way. */
+const LIMIT = /rate limit|429|quota|free-models-per-day|too many requests/i
+
+/** True if an error (or the errors inside a retry error) is a usage limit. */
+export function isLimit(err) {
+  const texts = [String(err?.message ?? err), String(err?.cause?.message ?? '')]
+  for (const e of err?.errors ?? []) texts.push(String(e?.message ?? ''))
+  return texts.some((t) => LIMIT.test(t))
+}
+
+/**
+ * Ask the free model a question; it may call tools along the way.
+ * A usage limit is not an error: it returns { limited: true } with a sentence
+ * the app can show, so the caller can move to another model.
+ */
 export async function ask(question) {
-  const r = await generateText({
-    model: freeModel(),
-    tools: { ...tools, ...pcAiTools() },
-    stopWhen: stepCountIs(4),
-    system:
-      'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
-      'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
-      'Answer briefly.',
-    prompt: question,
-  })
-  return { text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
+  try {
+    const r = await generateText({
+      model: freeModel(),
+      tools: { ...tools, ...pcAiTools() },
+      stopWhen: stepCountIs(4),
+      system:
+        'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
+        'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
+        'Answer briefly.',
+      prompt: question,
+    })
+    return { limited: false, text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
+  } catch (err) {
+    if (isLimit(err)) {
+      return { limited: true, text: `${MODEL} has reached its usage limit for now. Try again later, or pick another model.`, calls: [] }
+    }
+    throw err
+  }
 }
 
 // Run from the command line: node bridge/engine-free.mjs "question"

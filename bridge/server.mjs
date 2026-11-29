@@ -10,10 +10,6 @@
  */
 
 import { WebSocketServer } from 'ws'
-import { displayServer } from './panels.mjs'
-import { uiServer } from './ui.mjs'
-import { chromeServer } from './chrome.mjs'
-import { visionServer } from './vision.mjs'
 import { pcServer, runPcTool } from './pc.mjs'
 import { folderQuestion, lastActionQuestion, offlineFileSteps } from './offline-files.mjs'
 import { ollamaIsOurs, parkOllamaStartup, startOllama, stopOllama } from './ollama.mjs'
@@ -32,11 +28,11 @@ import { naturalSay, naturalVoices, warmNaturalVoices } from './voices.mjs'
 warmNaturalVoices()
 import { readChoice, whyNot, OFFLINE_PROMPT, PROVIDERS, brainMode, brainState, brainsInfo, checkBrain, currentBrain, markExhausted, maskedKeys, quickAnswer, quickCommand, saveChoice, saveKeys, isLocalBrain } from './brain.mjs'
 import { askStreaming } from './engine-free.mjs'
-import { newsPrompt, newsServer, startNews } from './news.mjs'
-import { PROMPT_CREATOR, creatorServer } from './creator.mjs'
-import { PROMPT_SKILLS, skillsServer } from './skills.mjs'
-import { PROMPT_EXTRAS, extrasServer, startRoutines } from './extras.mjs'
-import { PROMPT_SOCIAL, socialServer } from './social.mjs'
+import { newsPrompt, startNews } from './news.mjs'
+import { PROMPT_CREATOR } from './creator.mjs'
+import { PROMPT_SKILLS } from './skills.mjs'
+import { PROMPT_EXTRAS, startRoutines } from './extras.mjs'
+import { PROMPT_SOCIAL } from './social.mjs'
 import { recordLimit, recordUsage, usageInfo } from './usage.mjs'
 import { providerLimits } from './limits.mjs'
 import { feedbackPrompt, recordFeedback } from './feedback.mjs'
@@ -411,7 +407,6 @@ const DOCK_APPS = {
 import { addSchedule, assistantServer, memoryPrompt, removeSchedule, scheduleList, startScheduler, toast } from './assistant.mjs'
 import { journalPrompt, record as recordExchange } from './journal.mjs'
 import { attachmentBlock, composeWithAttachments, isUpload, prepareAttachments, saveUpload, tidyAttached } from './attachments.mjs'
-import { customizeServer } from './customize.mjs'
 
 /** Every open Jarvis window. */
 const CLIENTS = new Set()
@@ -2401,6 +2396,16 @@ wss.on('connection', (socket) => {
       send({ type: kind, id, ...args })
     })
 
+  // What the tools that reach this window need: panels and blades on the HUD,
+  // interface changes, and the requests the window answers (camera, recordings).
+  const windowCtx = {
+    emit: (panel) => send({ type: 'panel', panel }),
+    emitBlade: (blade) => send({ type: 'blade', blade }),
+    ui: (op, args) => send({ type: 'ui', op, args }),
+    ask,
+    disabled: DISABLED,
+  }
+
   /**
    * Sessions: the window can hold several chats at once ("+ New session").
    * Every question goes to the free engine (engine-free.mjs). A session is
@@ -2459,7 +2464,7 @@ wss.on('connection', (socket) => {
       })
       const iso = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
       IN_FLIGHT.set(run, Date.now())
-      await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal)
+      await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal, windowCtx)
     } catch (err) {
       console.log(`[jarvis] free engine (${sid}): ${err.message}`)
     } finally {

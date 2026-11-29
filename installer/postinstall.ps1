@@ -295,6 +295,13 @@ if (Want 'Brain') {
     if (-not $exe -and (Test-Path "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe")) { $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" }
   }
   if ($exe) {
+    # Ollama's default context is too small for M.O.R.P.H.A.'s tools and the
+    # question together. 16,384 tokens fits them; a value already set is kept.
+    if (-not [Environment]::GetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', 'User')) {
+      [Environment]::SetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', '16384', 'User')
+      Info 'the AI model gets a 16,384-token context (OLLAMA_CONTEXT_LENGTH)'
+    }
+    if (-not $env:OLLAMA_CONTEXT_LENGTH) { $env:OLLAMA_CONTEXT_LENGTH = [Environment]::GetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', 'User') }
     $up = { try { (Invoke-WebRequest 'http://127.0.0.1:11434/api/version' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } }
     $srv = $null
     if (-not (& $up)) {

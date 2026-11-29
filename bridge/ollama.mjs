@@ -75,7 +75,10 @@ export function startOllama() {
     if (await up()) return true
     const program = exe()
     if (!program) return false
-    const child = spawn(program, ['serve'], { windowsHide: true, stdio: 'ignore' })
+    // Ollama's default context is too small for Morpha's tools and the question
+    // together; 16,384 tokens fits them (a value the user set is kept).
+    const env = { ...process.env, OLLAMA_CONTEXT_LENGTH: process.env.OLLAMA_CONTEXT_LENGTH || '16384' }
+    const child = spawn(program, ['serve'], { windowsHide: true, stdio: 'ignore', env })
     child.on('error', () => {})
     if (child.pid) writeFileSync(PID_FILE, String(child.pid))
     console.log('[jarvis] started Ollama for the offline model')

@@ -11,10 +11,20 @@ import { generateText, streamText, stepCountIs, tool } from 'ai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
 import { brainState, readKeys } from './brain.mjs'
-import { pcServer, pcToolDefs } from './pc.mjs'
-import { assistantServer, assistantToolDefs } from './assistant.mjs'
-import { chromeServer, chromeToolDefs } from './chrome.mjs'
-import { whatsappServer, whatsappToolDefs } from './whatsapp.mjs'
+import { installedModels, startOllama } from './ollama.mjs'
+import { pcServer } from './pc.mjs'
+import { assistantServer } from './assistant.mjs'
+import { chromeServer } from './chrome.mjs'
+import { whatsappServer } from './whatsapp.mjs'
+import { creatorServer } from './creator.mjs'
+import { customizeServer } from './customize.mjs'
+import { extrasServer } from './extras.mjs'
+import { newsServer } from './news.mjs'
+import { displayServer } from './panels.mjs'
+import { skillsServer } from './skills.mjs'
+import { socialServer } from './social.mjs'
+import { uiServer } from './ui.mjs'
+import { visionServer } from './vision.mjs'
 
 /**
  * The free model writes a piece of text (a message, a reply, a note) and
@@ -97,13 +107,47 @@ export const tools = {
 }
 
 /**
- * Morpha's PC tools, converted for the AI SDK. Read-only (writes off, the app's
- * default): pcServer() builds the list, pcToolDefs() reads it.
+ * Pictures. The local model reads text only, so an image a tool returns (the
+ * camera, a screenshot, frames from a video) is described in words by a vision
+ * model in Ollama, if one is installed, and the description is what the model
+ * gets. Without one, the tool says so, so the model does not make up what it saw.
  */
-export function pcAiTools() {
-  // Writes on, as the app runs (npm start -- --writes): file actions need it.
-  pcServer({ allowWrites: true })
-  return toAiTools(pcToolDefs())
+const VISION_NAME = /(vl\b|vl:|-vl|vision|llava|gemma3:(4b|12b|27b)|minicpm-v|moondream|bakllava)/i
+
+function visionModel() {
+  if (process.env.JARVIS_VISION_MODEL) return process.env.JARVIS_VISION_MODEL
+  return installedModels().find((m) => VISION_NAME.test(m)) ?? null
+}
+
+async function describeImage(data, hint) {
+  const model = visionModel()
+  if (!model) {
+    return 'An image came back, but no model on this PC can see images, so tell the user you cannot see it. ' +
+      '(A vision model can be added with: ollama pull qwen2.5vl:3b)'
+  }
+  try {
+    await startOllama()
+    const base = process.env.JARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434'
+    const r = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: [{
+          role: 'user',
+          content: `Describe this image in detail for someone who cannot see it: what is in it, any text in it word for word, colours, people and what they are doing. ${hint}`.trim(),
+          images: [String(data).replace(/^data:[^,]*,/, '')],
+        }],
+      }),
+      signal: AbortSignal.timeout(180_000),
+    })
+    const j = await r.json()
+    const said = j?.message?.content?.trim()
+    return said ? `What the image shows (described by ${model}): ${said}` : `The image could not be described${j?.error ? `: ${j.error}` : ''}.`
+  } catch (err) {
+    return `The image could not be described: ${err.message}`
+  }
 }
 
 /** Morpha's tool definitions (name, description, zod shape, handler) as AI SDK tools. */
@@ -115,7 +159,12 @@ export function toAiTools(defs) {
       inputSchema: z.object(d.inputSchema),
       execute: async (args) => {
         const r = await d.handler(args, {})
-        const text = (r?.content ?? []).map((c) => c.text ?? '').join('\n').trim()
+        const parts = []
+        for (const c of r?.content ?? []) {
+          if (c.type === 'image' && c.data) parts.push(await describeImage(c.data, parts.join(' ')))
+          else if (c.text) parts.push(c.text)
+        }
+        const text = parts.join('\n').trim()
         return r?.isError ? `Error: ${text}` : text || 'done'
       },
     })
@@ -124,29 +173,138 @@ export function toAiTools(defs) {
 }
 
 /**
- * The reminder, timer, memory, weather and news tools. The app runs with writes
- * on (npm start -- --writes), and reminders are what the user asked for, so writes
- * are on here too.
+ * What the server hands over for one window, so the tools that reach the window
+ * work: panels and blades on the HUD, interface changes, and requests the window
+ * answers (a camera frame, a recording). `disabled` is the features switched off
+ * in setup ('pc', 'browser', 'whatsapp', 'camera', 'interface').
  */
-export function assistantAiTools() {
-  assistantServer({ allowWrites: true })
-  return toAiTools(assistantToolDefs())
+const NO_WINDOW = {
+  emit: () => {},
+  emitBlade: () => {},
+  ui: () => {},
+  ask: async () => {
+    throw new Error('the interface is not connected')
+  },
+  disabled: new Set(),
 }
 
 /**
- * The browser (your Chrome window) and WhatsApp Web. They run inside the bridge,
- * with the connections it already holds, so this works from the app, not the
- * command line.
+ * Every tool group, built once per window. Writes are on, as the app runs
+ * (npm start -- --writes): file actions, sending and reminders need it.
+ * Each group carries its tools and roughly how many tokens their schemas take.
  */
-export function browserAiTools() {
-  chromeServer({ allowWrites: true })
-  whatsappServer({ allowWrites: true })
-  return toAiTools([...chromeToolDefs(), ...whatsappToolDefs()])
+const builtGroups = new WeakMap()
+
+function groupsFor(ctx) {
+  const have = builtGroups.get(ctx)
+  if (have) return have
+  const off = ctx.disabled ?? new Set()
+  const servers = {
+    assistant: assistantServer({ allowWrites: true }),
+    ...(process.platform === 'win32' && !off.has('pc') ? { pc: pcServer({ allowWrites: true }) } : {}),
+    ...(off.has('browser') ? {} : { chrome: chromeServer({ allowWrites: true }) }),
+    ...(off.has('whatsapp') ? {} : { whatsapp: whatsappServer({ allowWrites: true }) }),
+    creator: creatorServer(),
+    customize: customizeServer({ ask: ctx.ask, allowWrites: true }),
+    extras: extrasServer(),
+    news: newsServer(),
+    display: displayServer(ctx.emit, ctx.emitBlade, { camera: !off.has('camera') }),
+    skills: skillsServer(),
+    social: socialServer(),
+    ...(off.has('interface') ? {} : { ui: uiServer(ctx.ui) }),
+    ...(off.has('camera') ? {} : { vision: visionServer(ctx.ask) }),
+  }
+  const groups = {}
+  for (const [name, server] of Object.entries(servers)) {
+    const chars = server.tools.reduce(
+      (n, t) => n + t.name.length + t.description.length + JSON.stringify(z.toJSONSchema(z.object(t.inputSchema))).length,
+      0,
+    )
+    groups[name] = { tools: toAiTools(server.tools), tokens: Math.round(chars / 3.5) }
+  }
+  builtGroups.set(ctx, groups)
+  return groups
 }
 
-/** Every tool the free engine has. */
-export function allAiTools() {
-  return { ...tools, ...pcAiTools(), ...assistantAiTools(), ...browserAiTools() }
+/**
+ * Which tool groups a question needs. All of them together are about 28,000
+ * tokens, more than the local model's context (16,384), and a small model picks
+ * tools badly from a list of 140. So each question gets the always-on tools
+ * (writing, the clock, battery, memory, reminders, weather) plus the groups its
+ * words point to, in the order they come up, within a token budget.
+ */
+const ROUTES = [
+  // Always included; listed so a question about them gets nothing else.
+  ['assistant', /\b(remind|reminder|reminders|timer|alarm|remember|forget|recall|weather|temperature|rain|forecast|where am i|my location|history)\b/],
+  ['whatsapp', /\b(whats ?app|message|messages|msg|text (him|her|them|to)|send (a |this |that |it )?(to|message|file|photo)|chat with|unread|reply to)\b/],
+  ['chrome', /\b(browser|chrome|tab|tabs|website|web ?site|web ?page|page|click|scroll|fill|form|log ?in|sign ?in|url|https?:|www\.|\.com|\.in|amazon|flipkart|gmail|youtube)\b/],
+  ['pc', /\b(open|close|launch|start|quit|app|apps|application|file|files|folder|folders|zip|unzip|clipboard|copy|paste|volume|mute|unmute|play|pause|resume|next|previous|song|music|media|lock|powershell|command|terminal|explorer|desktop|downloads|documents|delete|move|rename|undo|selected)\b/],
+  ['creator', /\b(image|images|picture|photo|pic|draw|drawing|logo|poster|thumbnail|video|videos|reel|reels|clip|clips|voice ?over|narrat\w*|story|character|characters|animation|flow|veo|generate|create a website|build a website|make a website|landing page|chatgpt|gemini)\b/],
+  ['skills', /\b(search|look up|lookup|google|find out|who is|who was|what is|what are|latest|web|online|internet|read (this|the|that) (page|link|article)|download|python|calculate|compute|presentation|ppt|powerpoint|slides|spreadsheet|excel|xlsx|word (doc|document|file)|docx|report|resize|crop|edit (the |this |my )?(image|photo|picture))\b/],
+  ['extras', /\b(currency|convert|rupees?|dollars?|euros?|usd|inr|define|definition|meaning|qr|organi[sz]e|tidy|clean up|text in (the |this )?(image|picture|photo|screenshot)|ocr|transcript|subtitles|captions|route|distance|how far|routine|routines|every (day|morning|evening|night|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/],
+  ['news', /\b(news|headlines?|happening|current events)\b/],
+  ['display', /\b(show|display|panel|chart|graph|table|map|compare|comparison|dashboard|visuali[sz]e|on (the )?screen)\b/],
+  ['ui', /\b(theme|reactor|orbit|effect|effects|hud|interface|colou?r|glow|ui)\b/],
+  ['customize', /\b(voice|accent|layout|style|restyle|font|customi[sz]e|transcribe|recording|audio)\b/],
+  ['social', /\b(instagram|insta|tiktok|twitter|x\.com|facebook|youtu\.?be|shorts|link|post)\b/],
+  ['vision', /\b(camera|webcam|look at|see me|can you see|what am i|holding|in front of|how do i look|watch me|my form)\b/],
+]
+/** Used when a question names nothing: the PC and the web cover most requests. */
+const FALLBACK = ['pc', 'skills']
+const ALWAYS = ['assistant']
+
+export function pickGroups(question, groups, budget = Number(process.env.JARVIS_TOOL_TOKENS) || 9000) {
+  // Only the user's words decide, not the local-time line the bridge adds.
+  const text = String(question).replace(/^\[Local time:[^\]]*\]\s*/, '').toLowerCase()
+  const hits = ROUTES.map(([name, re]) => [name, text.search(re)])
+    .filter(([name, at]) => at >= 0 && groups[name])
+    .sort((a, b) => a[1] - b[1])
+    .map(([name]) => name)
+  const wanted = hits.length ? hits : FALLBACK.filter((n) => groups[n])
+  const picked = []
+  let used = 0
+  for (const name of wanted) {
+    if (ALWAYS.includes(name)) continue
+    // A group that does not fit is left out; a smaller one after it may still fit.
+    if (used + groups[name].tokens > budget) continue
+    picked.push(name)
+    used += groups[name].tokens
+  }
+  return [...ALWAYS.filter((n) => groups[n]), ...picked]
+}
+
+/** One line per group, so the model knows which tool the request is about. */
+const HINTS = {
+  pc: 'apps, files, folders, clipboard and media on this PC: the PC tools',
+  chrome: 'web pages in the browser: the chrome_* tools',
+  whatsapp: 'WhatsApp: the WhatsApp tools (find_contact, send_message, read_chat, unread)',
+  creator: 'making images, videos, reels, voiceovers, websites: the creator tools',
+  skills: 'facts, the web, documents, spreadsheets, presentations, Python: web_search and the document tools',
+  extras: 'currency, definitions, QR codes, folder tidying, text in images, routes, routines: the extras tools',
+  news: 'news: news_headlines or news_search',
+  display: 'showing something on screen (a table, list, chart, map, comparison): call display with it',
+  ui: 'the look of the interface (theme, colour, reactor, effects): the ui_* tools',
+  customize: "Morpha's own voice, layout or style: the voice_* and ui_layout_*/ui_style_* tools",
+  social: 'a social media or video link: review_link',
+  vision: 'looking through the camera: look (one picture) or watch (a few seconds)',
+}
+
+function systemFor(names) {
+  const hints = names.filter((n) => HINTS[n]).map((n) => `- ${HINTS[n]}`)
+  return (
+    'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
+    'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
+    'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
+    'Answer briefly.' +
+    (hints.length ? `\nThis request is about:\n${hints.join('\n')}` : '')
+  )
+}
+
+/** The tools for one question: the always-on ones plus the groups it needs. */
+export function toolsFor(question, ctx = NO_WINDOW) {
+  const groups = groupsFor(ctx)
+  const names = pickGroups(question, groups)
+  return { names, tools: Object.assign({}, tools, ...names.map((n) => groups[n].tools)) }
 }
 
 const LIMIT = /rate limit|429|quota|free-models-per-day|too many requests/i
@@ -163,17 +321,14 @@ export function isLimit(err) {
  * A usage limit is not an error: it returns { limited: true } with a sentence
  * the app can show, so the caller can move to another model.
  */
-export async function ask(question) {
+export async function ask(question, ctx = NO_WINDOW) {
   try {
+    const picked = toolsFor(question, ctx)
     const r = await generateText({
       model: freeModel(),
-      tools: allAiTools(),
+      tools: picked.tools,
       stopWhen: stepCountIs(4),
-      system:
-        'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
-        'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
-        'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
-        'Answer briefly.',
+      system: systemFor(picked.names),
       prompt: question,
     })
     return { limited: false, text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
@@ -190,18 +345,16 @@ export async function ask(question) {
  * as the words come, { type:'tool', name } for each tool used, and { type:'done', text }
  * at the end.
  */
-export async function askStreaming(question, send, signal) {
+export async function askStreaming(question, send, signal, ctx = NO_WINDOW) {
   try {
+    const picked = toolsFor(question, ctx)
+    console.log(`[jarvis] tools for this question: ${picked.names.join(', ')}`)
     const r = streamText({
       model: freeModel(),
-      tools: allAiTools(),
+      tools: picked.tools,
       abortSignal: signal,
       stopWhen: stepCountIs(4),
-      system:
-        'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
-        'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
-        'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
-        'Answer briefly.',
+      system: systemFor(picked.names),
       prompt: question,
     })
     let text = ''

@@ -1,0 +1,33 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { pickGroups } from '../bridge/engine-free.mjs'
+
+// Stand-in groups with the rough token sizes of the real ones.
+const groups = {
+  assistant: { tokens: 1600 }, pc: { tokens: 5000 }, chrome: { tokens: 2300 }, whatsapp: { tokens: 900 },
+  creator: { tokens: 4000 }, customize: { tokens: 2100 }, extras: { tokens: 1300 }, news: { tokens: 400 },
+  display: { tokens: 4200 }, skills: { tokens: 1400 }, social: { tokens: 400 }, ui: { tokens: 3200 }, vision: { tokens: 900 },
+}
+
+test('a question gets the always-on tools plus the groups its words point to', () => {
+  assert.deepEqual(pickGroups('send a whatsapp message to Ravi', groups), ['assistant', 'whatsapp'])
+  assert.deepEqual(pickGroups('make a reel about breakfast', groups), ['assistant', 'creator'])
+  assert.deepEqual(pickGroups('convert 50 dollars to rupees', groups), ['assistant', 'extras'])
+  assert.deepEqual(pickGroups('change the theme to red', groups), ['assistant', 'ui'])
+})
+
+test('the local-time line the bridge adds does not pick tools', () => {
+  assert.deepEqual(pickGroups('[Local time: Sunday, 9:10 pm (2026-11-29T21:10)]\nremind me at 7', groups), ['assistant'])
+})
+
+test('a question that names nothing gets the PC and the web', () => {
+  assert.deepEqual(pickGroups('hmm', groups), ['assistant', 'pc', 'skills'])
+})
+
+test('groups stay within the token budget, and a group switched off is never picked', () => {
+  const picked = pickGroups('open the video folder, make a reel and show it on screen', groups, 9000)
+  const used = picked.filter((n) => n !== 'assistant').reduce((n, g) => n + groups[g].tokens, 0)
+  assert.ok(used <= 9000, `used ${used}`)
+  const { whatsapp, ...noWhatsapp } = groups
+  assert.ok(!pickGroups('send a whatsapp message', noWhatsapp).includes('whatsapp'))
+})

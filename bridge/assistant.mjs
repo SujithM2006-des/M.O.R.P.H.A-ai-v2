@@ -475,13 +475,18 @@ async function weatherRaw(city) {
 // The server
 // ---------------------------------------------------------------------------
 
+let lastAssistantTools = []
+/** The assistant tools as built by the last assistantServer() call (for the free engine). */
+export function assistantToolDefs() {
+  return lastAssistantTools
+}
 export function assistantServer({ allowWrites }) {
   return createSdkMcpServer({
     name: 'jarvis_assistant',
     version: '1.0.0',
     instructions: "The user's personal assistant: memory, reminders, timers, scheduled messages, weather.",
     alwaysLoad: true,
-    tools: [
+    tools: (lastAssistantTools = [
       tool(
         'save_named_routine',
         'Save a NAMED routine: a name the user can say to run several requests in one go ("study mode" -> ' +
@@ -703,6 +708,6 @@ export function assistantServer({ allowWrites }) {
           }
         },
       ),
-    ],
+    ]),
   })
 }

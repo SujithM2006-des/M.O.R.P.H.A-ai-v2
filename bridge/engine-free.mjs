@@ -12,6 +12,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
 import { readKeys } from './brain.mjs'
 import { pcServer, pcToolDefs } from './pc.mjs'
+import { assistantServer, assistantToolDefs } from './assistant.mjs'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
 /**
@@ -99,9 +100,15 @@ export const tools = {
  * default): pcServer() builds the list, pcToolDefs() reads it.
  */
 export function pcAiTools() {
-  pcServer({ allowWrites: false })
+  // Writes on, as the app runs (npm start -- --writes): file actions need it.
+  pcServer({ allowWrites: true })
+  return toAiTools(pcToolDefs())
+}
+
+/** Morpha's tool definitions (name, description, zod shape, handler) as AI SDK tools. */
+export function toAiTools(defs) {
   const out = {}
-  for (const d of pcToolDefs()) {
+  for (const d of defs) {
     out[d.name] = tool({
       description: d.description,
       inputSchema: z.object(d.inputSchema),
@@ -113,6 +120,21 @@ export function pcAiTools() {
     })
   }
   return out
+}
+
+/**
+ * The reminder, timer, memory, weather and news tools. The app runs with writes
+ * on (npm start -- --writes), and reminders are what the user asked for, so writes
+ * are on here too.
+ */
+export function assistantAiTools() {
+  assistantServer({ allowWrites: true })
+  return toAiTools(assistantToolDefs())
+}
+
+/** Every tool the free engine has. */
+export function allAiTools() {
+  return { ...tools, ...pcAiTools(), ...assistantAiTools() }
 }
 
 const LIMIT = /rate limit|429|quota|free-models-per-day|too many requests/i
@@ -133,7 +155,7 @@ export async function ask(question) {
   try {
     const r = await generateText({
       model: freeModel(),
-      tools: { ...tools, ...pcAiTools() },
+      tools: allAiTools(),
       stopWhen: stepCountIs(4),
       system:
         'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
@@ -160,7 +182,7 @@ export async function askStreaming(question, send) {
   try {
     const r = streamText({
       model: freeModel(),
-      tools: { ...tools, ...pcAiTools() },
+      tools: allAiTools(),
       stopWhen: stepCountIs(4),
       system:
         'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +

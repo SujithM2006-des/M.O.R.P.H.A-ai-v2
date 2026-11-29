@@ -16,7 +16,6 @@
  */
 
 import { WebSocketServer } from 'ws'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
@@ -2784,690 +2783,71 @@ wss.on('connection', (socket) => {
     })
 
   /**
-   * Sessions: the window can hold several conversations at once ("+ New
-   * session"), each its own agent with its own memory of the talk, running
-   * side by side — one working on a video while another answers a question.
-   * 'main' starts with the window (so the first "Hey Jarvis" is quick); the
-   * others start on their first request. Frames carry `session` so the window
-   * files each answer under the right one.
+   * Sessions: the window can hold several chats at once ("+ New session").
+   * Every question goes to the free engine (engine-free.mjs). A session is
+   * only the reply in progress, kept in freeRuns so Stop can end it. Frames
+   * carry `session` so the window files each answer under the right one.
    */
-  const conversations = new Map()
   /** The session asked most recently: the one the popup mirrors. */
   let popupSession = 'main'
-  const MAX_SESSIONS = 6
 
-  function conversation(sid) {
-    const existing = conversations.get(sid)
-    if (existing) {
-      existing.used = Date.now()
-      return existing
+  async function answer(sid, text, id) {
+    // A new question in a session replaces the reply still running there.
+    freeRuns.get(sid)?.abort()
+    const run = new AbortController()
+    freeRuns.set(sid, run)
+    // The journal: what was asked, what he said, what he did — kept on disk
+    // so the next session, after a restart, still knows.
+    const exchange = {
+      user: /^I've circled something on my screen/.test(text) ? '(Circle to Search on a screen region)' : tidyAttached(text),
+      reply: '',
+      tools: [],
     }
-    // Too many agents running: end the longest-unused idle one (its process
-    // and memory). Its history stays on screen; a new request restarts it.
-    if (conversations.size >= MAX_SESSIONS) {
-      const idle = [...conversations.values()].filter((c) => !c.busy()).sort((a, b) => a.used - b.used)[0]
-      if (idle) idle.close()
-    }
-    const c = startConversation(sid)
-    conversations.set(sid, c)
-    return c
-  }
-
-  // <conversation>
-  function startConversation(sid) {
-    /** Resolves the pending user message into the SDK's input generator. */
-    let deliver = null
-    let closed = false
-    const inbox = []
-    /** The exchange in progress, for the conversation journal (journal.mjs). */
-    let exchange = null
-
-    async function* userMessages() {
-      while (!closed) {
-        const text =
-          inbox.shift() ??
-          (await new Promise((resolve) => {
-            deliver = resolve
-          }))
-        if (closed || text == null) return
-        // The model has no clock. Reminders, "good morning" and "what's on
-        // tomorrow" all need one, so every message carries the local time.
-        const now = new Date().toLocaleString('en-IN', {
-          weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-          hour: 'numeric', minute: '2-digit', hour12: true,
-        })
-        const iso = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-        // Opened here, written to the journal when the answer is done. One cut
-        // short by a barge-in never gets a 'done', so it is written now instead.
-        if (exchange) {
-          recordExchange({
-            user: exchange.user,
-            reply: exchange.reply ? `${exchange.reply} [interrupted]` : '[interrupted before answering]',
-            tools: exchange.tools,
-          })
-        }
-        await routeTools(text)
-        askedAt = Date.now()
-        exchange = {
-          reply: '',
-          user: /^I've circled something on my screen/.test(text) ? '(Circle to Search on a screen region)' : tidyAttached(text),
-          tools: [],
-        }
-        yield {
-          type: 'user',
-          message: { role: 'user', content: `[Local time: ${now} (${iso})]\n${text}` },
-          parent_tool_use_id: null,
-        }
+    const toolLabel = (name) => String(name ?? '').replace(/^mcp__[^_]+(_[^_]+)*__/, '').replace(/_/g, ' ')
+    const reply = (msg) => {
+      // The popup mirrors the session asked last, not one in the background.
+      if (sid === popupSession) {
+        if (msg.type === 'text' && msg.delta) popupState.said += msg.delta
+        else if (msg.type === 'tool') popupState.tool = toolLabel(msg.name)
+        else if (msg.type === 'done' && msg.text) popupState.said = msg.text
       }
+      if (msg.type === 'text' && msg.delta) exchange.reply += msg.delta
+      if (msg.type === 'tool' && msg.name) exchange.tools.push(toolLabel(msg.name))
+      if (msg.type === 'done') recordExchange({ user: exchange.user, reply: msg.text || exchange.reply, tools: exchange.tools })
+      send({ ...msg, ask: id, session: sid })
     }
-
-    /**
-     * Which question the agent is currently answering.
-     *
-     * The stream carries no notion of a turn, so without this the client cannot
-     * tell the tail of an abandoned answer from the start of the new one — it
-     * attaches a listener and receives whatever is on the socket. Echoing the
-     * id the client sent lets it ignore anything that is not its own, which is
-     * the only reliable fix: no amount of waiting on this side changes what a
-     * listener over there has already heard.
-     */
-    let answering = null
-    const sendTurn = (msg) => {
-      // The popup mirrors the conversation: the answer as it streams, the tool
-      // at work, and the final text. Only the session asked last — one running
-      // in the background must not write over what the popup is showing.
-      if (sid !== popupSession) {
-        /* not on the popup */
-      } else if (msg.type === 'text' && msg.delta) popupState.said += msg.delta
-      else if (msg.type === 'tool') popupState.tool = String(msg.name ?? '').replace(/^mcp__[^_]+(_[^_]+)*__/, '').replace(/_/g, ' ')
-      else if (msg.type === 'done' && msg.text) popupState.said = msg.text
-      // The journal: what was asked, what he said, what he did — kept on disk
-      // so the next session, after a restart, still knows.
-      if (exchange && msg.type === 'text' && msg.delta) exchange.reply += msg.delta
-      if (exchange && msg.type === 'tool' && msg.name) {
-        exchange.tools.push(String(msg.name).replace(/^mcp__[^_]+(_[^_]+)*__/, '').replace(/_/g, ' '))
-      }
-      if (exchange && msg.type === 'done') {
-        recordExchange({ user: exchange.user, reply: msg.text || exchange.reply, tools: exchange.tools })
-        exchange = null
-      }
-      send({ ...msg, ask: answering, session: sid })
-    }
-
-    /**
-     * Announcing a tool on the HUD, once, and only if it actually runs.
-     *
-     * A tool_use block surfaces twice — as a partial stream event and again on
-     * the completed assistant message — so ids are remembered. The harder part
-     * is timing, because a refused tool that lights the badge, plays the sound
-     * and provokes a "working on it" line, for work that never happens, reads as
-     * a bug on camera.
-     *
-     * The SDK's order is: the block starts streaming, then canUseTool is asked,
-     * then the tool runs. So nothing is known at content_block_start. Announcing
-     * from inside canUseTool would know the verdict but miss tools entirely —
-     * measured on this SDK, the callback is consulted only for calls the CLI
-     * hasn't already settled, so a `Bash: echo` its own classifier waves through
-     * never reaches us at all.
-     *
-     * So: announce immediately for anything decideTool permits, since those run.
-     * Hold the rest, and let the tool_result settle it — a refusal comes back as
-     * is_error, anything else really did execute and has earned its badge, a
-     * beat late. Nothing is ever announced for work that didn't happen.
-     */
-    const seenTools = new Set()
-    const heldTools = new Map()
-
-    /**
-     * Resolves when the turn in flight has actually finished.
-     *
-     * Waiting on session.interrupt() alone is not enough. It resolves when the
-     * agent has been *told* to stop, not when it has, so the last tokens of the
-     * abandoned answer are still on their way — and since nothing on the wire
-     * identifies which question a delta belongs to, they land on the next turn's
-     * listener. Measured: ask for ALPHA, interrupt, ask for BRAVO, and BRAVO's
-     * answer arrives as "ALPHA\nBRAVO".
-     *
-     * The SDK emits exactly one `result` per turn, so that is the boundary worth
-     * waiting for. Raced against a timeout because a turn that never reports one
-     * must not wedge the conversation for ever — a stray word is a blemish, a
-     * deadlocked assistant is not.
-     */
-    let settling = Promise.resolve()
-    let finishTurn = null
-
-    /**
-     * Which question a deliberate interrupt is cancelling.
-     *
-     * The SDK has no 'cancelled' result subtype — an interrupted turn comes back
-     * as error_during_execution, identical at the result to a turn that genuinely
-     * broke. Recording what was cancelled tells the two apart, so a barge-in
-     * stops announcing a failure that did not happen. Held as the id rather than
-     * a bare flag because an interrupt that arrives with no turn in flight would
-     * otherwise leave the flag standing and swallow the next real failure.
-     */
-    let cancelledAsk = null
-    /** A request is with the agent: set when delivered, cleared on its result. */
-    let working = false
-    /** This conversation, as listed in IN_FLIGHT while it answers. */
-    const turnToken = {}
-
-    const turnFinished = () =>
-      new Promise((resolve) => {
-        finishTurn = resolve
+    try {
+      // Undo, the check-up and routines: answered here, instant and the same
+      // every time.
+      const direct = await directAnswer(text).catch((err) => {
+        console.log(`[jarvis] direct answer failed: ${err.message}`)
+        return null
       })
-
-    /**
-     * A brief pause so the abandoned turn's frames are tagged with the OLD id
-     * before the new one is adopted. Short, because correctness now comes from
-     * the tag rather than from the wait — this only has to cover the gap, not
-     * outlast the whole turn.
-     */
-    const SETTLE_CAP_MS = 400
-
-    const announceTool = (id, name) => {
-      if (!name || (id && seenTools.has(id))) return
-      if (id) seenTools.add(id)
-      // The display tool isn't work being done, it's the HUD drawing itself —
-      // announcing it would put "jarvis · display" in the tool badge and trigger
-      // a "working on it" filler for something already on screen.
-      if (name === 'mcp__jarvis__display') return
-      // The ui_* tools are the same case one step further: retinting the
-      // interface is the interface talking about itself, not work being done for
-      // the user, and the badge would be describing the very thing they can see.
-      if (name.startsWith('mcp__jarvis_ui__')) return
-      if (decideTool(name)) return sendTurn({ type: 'tool', name })
-      if (id) heldTools.set(id, name)
-    }
-
-    const settleTool = (id, failed) => {
-      const name = heldTools.get(id)
-      if (name === undefined) return
-      heldTools.delete(id)
-      if (!failed) sendTurn({ type: 'tool', name })
-    }
-
-    // The brain this session runs on (a limit marks this one as resting), and the
-    // last request asked of it (re-sent on the next brain if a limit cuts it off).
-    const sessionBrain = currentBrain()
-    let lastAsk = null
-    const sessionOptions = {
-        // Everything Claude Code has configured, plus the HUD as an in-process
-        // server. The HUD's handler closes over this socket, so a `display` call
-        // lands on screen directly — which is also why this object is built per
-        // connection rather than once.
-        mcpServers: {
-          ...MCP_SERVERS,
-          jarvis: displayServer(
-            (panel) => send({ type: 'panel', panel }),
-            (blade) => send({ type: 'blade', blade }),
-            { camera: !DISABLED.has('camera') },
-          ),
-          // The interface controls, on the same socket. A separate key because
-          // MCP tool names are `mcp__<key>__<tool>` and one key can only carry
-          // one server; the underscore in it is why decideTool and announceTool
-          // both name `jarvis_ui` explicitly.
-          ...(DISABLED.has('interface')
-            ? {}
-            : { jarvis_ui: uiServer((op, args) => send({ type: 'ui', op, args })) }),
-          // The user's own Chrome, over the extension's native-host socket. It
-          // holds no per-connection state, but it is built here with the rest so
-          // the write gate is read once, at the same point as everything else.
-          ...(DISABLED.has('browser')
-            ? {}
-            : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
-          // The camera, which unlike everything else here has to ask and wait.
-          ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
-          // The Windows desktop: apps, Explorer, files, clipboard, volume.
-          ...(PC_ENABLED ? { jarvis_pc: pcServer({ allowWrites: ALLOW_WRITES }) } : {}),
-          // WhatsApp Web, in its own Chrome window with a saved login.
-          // Memory, reminders, timers, scheduled messages, weather.
-          jarvis_assistant: assistantServer({ allowWrites: ALLOW_WRITES }),
-          // His own look and voice, changed only when the user asks. Built per
-          // connection: measuring a recording and setting the voice ask the
-          // browser, the same way the camera does.
-          jarvis_custom: customizeServer({ ask, allowWrites: ALLOW_WRITES }),
-          // Today's news in every sector, refreshed every 2 hours online.
-          jarvis_news: newsServer(),
-          // Websites, images, voiceovers, reels from a script, video editing.
-          jarvis_creator: creatorServer(),
-          // Web search and pages (for every brain), Python, Office files,
-          // downloads, image edits.
-          jarvis_skills: skillsServer(),
-          // OCR, QR codes, YouTube captions, routes, currency, dictionary,
-          // folder tidying, routines.
-          jarvis_extras: extrasServer(),
-          // Pasted social media / video links: details, what is said, frames.
-          jarvis_social: socialServer(),
-          ...(DISABLED.has('whatsapp')
-            ? {}
-            : { jarvis_whatsapp: whatsappServer({ allowWrites: ALLOW_WRITES }) }),
-        },
-        // A plain system prompt, not the claude_code preset. The preset is
-        // tuned for a coding agent — verbose, file-oriented, and a large chunk
-        // of input tokens on every turn. Replacing it makes the persona stick,
-        // keeps answers short enough to speak, and cuts cost per turn.
-        // Plus the user's saved memory, read fresh for every new session.
-        // And the recent conversation from the journal, so a restart is not amnesia.
-        // Who he is, who made him and who he works for come first — read per
-        // session, so a profile saved in setup applies from the next one.
-        systemPrompt: identityPrompt() + SYSTEM_PROMPT + memoryPrompt() + journalPrompt() + newsPrompt() + feedbackPrompt(),
-        // Run from JARVIS's own workspace rather than the home directory. MCP
-        // discovery does not depend on it — settingSources is empty and the
-        // servers are passed in explicitly above — and file tools resolve
-        // relative paths, and get auto-approved, only inside it.
-        cwd: WORKSPACE,
-        // Only the built-ins JARVIS uses. Everything else is not merely denied
-        // but absent from the model's context. See builtinTools in policy.mjs.
-        // On Windows the jarvis_pc tools replace Bash: given both, the model
-        // reached for Bash (Git Bash) for "open chrome" and friends, which is
-        // the wrong shell for the desktop. run_powershell covers the rest.
-        tools: PC_ENABLED
-          ? builtinTools(ALLOW_WRITES).filter((t) => t !== 'Bash')
-          : builtinTools(ALLOW_WRITES),
-        hooks: { PreToolUse: [{ hooks: [enforcePolicy] }], PostToolUse: [{ hooks: [markUntrusted] }] },
-        // No filesystem settings at all. Left to its default the SDK loads
-        // ~/.claude/settings.json and settings.local.json exactly as the CLI
-        // does — which on a working machine means a bypassPermissions default
-        // and a pile of allow-rules for Bash. Allow-rules are matched before the
-        // permission callback, so decideTool below would never even be asked
-        // about the tools it most needs to refuse. Empty makes this bridge the
-        // only authority. It also stops the global CLAUDE.md riding along on
-        // every voice turn, carrying instructions written for a coding agent
-        // into a conversation that is meant to be two sentences long.
-        //
-        // The cost is that MCP servers stop being discovered too, which is why
-        // mcpServers above passes them in by hand.
-        settingSources: [],
-        strictMcpConfig: !ACCOUNT_CONNECTORS,
-        // Stated explicitly, and it has to be.
-        //
-        // With no `model` here the SDK falls back to its own default, which on
-        // this machine resolved to claude-opus-4-8[1m] — not what src/config.ts
-        // declares for the browser-direct path, and not anything anyone chose.
-        // Normally your own `/model` preference would decide, but that lives in
-        // the settings files `settingSources: []` deliberately stops loading, so
-        // without this line nothing in the project has a say at all.
-        model: MODEL,
-        effort: EFFORT,
-        maxTurns: 24,
-        // Nothing resumes a JARVIS session — every socket starts a new one — so
-        // the transcript the SDK writes by default is only ever a record: every
-        // question, every tool result (a page JARVIS read, a mail it opened, a
-        // camera frame as base64) in ~/.claude/projects, beside your own Claude
-        // Code history and listed by `claude --resume`. Off unless asked for.
-        persistSession: process.env.JARVIS_KEEP_TRANSCRIPTS === '1',
-        // Run the agent through something else — typically a sandbox wrapper
-        // (bubblewrap, firejail, sandbox-exec) that execs the real CLI with the
-        // arguments it was given. The SDK's bundled CLI is used when unset.
-        ...(process.env.JARVIS_CLAUDE_EXECUTABLE
-          ? { pathToClaudeCodeExecutable: process.env.JARVIS_CLAUDE_EXECUTABLE }
-          : {}),
-        permissionMode: 'default',
-        // Without this the SDK only emits whole assistant messages, and JARVIS
-        // would sit silent until the entire answer was written. Partial events
-        // are what let speech start on the first finished sentence.
-        includePartialMessages: true,
-        // Signature is (toolName, input, options) and it must return a
-        // PermissionResult object. Returning a bare boolean silently denies
-        // everything, with the tool name arriving undefined.
-        //
-        // Worth knowing: this is the second gate, not the first. Calls the CLI
-        // has already settled never arrive here — its own classifier waves
-        // through a `Bash: cat file` or a Read inside the working directory
-        // without asking. The PreToolUse hook above is what sees those; this
-        // stays so that anything the CLI does ask about is still decided here.
-        canUseTool: async (toolName) => {
-          const ok = decideTool(toolName)
-          console.log(`[jarvis] tool ${toolName} -> ${ok ? 'allow' : 'deny'}`)
-          return ok
-            ? { behavior: 'allow' }
-            : {
-                behavior: 'deny',
-                // Every word of this can end up spoken, so it carries no command
-                // to read out — the persona is forbidden from saying one aloud.
-                message:
-                  'Blocked: JARVIS is running in read-only mode and cannot take' +
-                  ' actions that change anything. Tell the user this action is' +
-                  ' unavailable until they enable write access on the machine.',
-              }
-        },
-    }
-    // Free AIs: before each question, turn on the tool groups it needs and off the
-    // rest (see ROUTES). The session is known once it starts, below.
-    let liveSession = null
-    // When the current question went out, cleared by any reply. A free AI that
-    // says nothing for a minute is given up on (see the watchdog below).
-    let askedAt = 0
-    const routeTools = async (text) => {
-      if (!liveSession || !FREE_ROUTED.has(sessionBrain)) return
-      const wanted = serversFor(text)
-      for (const name of Object.keys(sessionOptions.mcpServers ?? {})) {
-        if (ALWAYS_ON.includes(name)) continue
-        await liveSession.toggleMcpServer(name, wanted.has(name)).catch(() => {})
+      if (run.signal.aborted) return
+      if (direct?.say) {
+        console.log(`[jarvis] direct: ${direct.say.slice(0, 160)}`)
+        if (direct.tool) reply({ type: 'tool', name: `mcp__jarvis_pc__${direct.tool}` })
+        reply({ type: 'text', delta: direct.say })
+        reply({ type: 'done', text: direct.say })
+        return
       }
-      console.log(`[jarvis] tools for this question: ${[...wanted].join(', ') || 'the always-on ones'}`)
-    }
-    const session = query({ prompt: userMessages(), options: withBrain(sessionOptions) })
-    liveSession = session
-    const watchdog = setInterval(() => {
-      if (!askedAt || !FREE_ROUTED.has(sessionBrain) || Date.now() - askedAt < 60_000) return
-      askedAt = 0
-      const from = PROVIDERS[sessionBrain]?.label ?? sessionBrain
-      markExhausted(sessionBrain, 1)
-      const next = currentBrain()
-      console.log(`[jarvis] ${from} gave no answer for a minute: stopped waiting and resting it`)
-      session.interrupt().catch(() => {})
-      sendTurn({
-        type: 'done',
-        text: `${from} didn't answer for a minute, so I stopped waiting. ` +
-          (next && next !== sessionBrain ? `I'm switching to ${PROVIDERS[next].label}. Ask again.` : 'No other model is available right now.'),
+      if (direct?.rewrite) text = /^\[Chat\]/.test(text) ? `[Chat] ${direct.rewrite}` : direct.rewrite
+      // The model has no clock. Reminders, "good morning" and "what's on
+      // tomorrow" all need one, so every question carries the local time.
+      const now = new Date().toLocaleString('en-IN', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+        hour: 'numeric', minute: '2-digit', hour12: true,
       })
-      if (next && next !== sessionBrain) setTimeout(() => switchBrains(null), 300)
-    }, 5000)
-    if (sessionBrain === 'claude') liveClaude.add(session)
-
-    // Pump the session's output stream to the browser for as long as it lives.
-    ;(async () => {
-      try {
-        for await (const msg of session) {
-          askedAt = 0
-          if (process.env.JARVIS_DEBUG === '1') {
-            console.log(
-              '[msg]',
-              msg.type,
-              msg.event?.type ?? '',
-              msg.type === 'result' ? `subtype=${msg.subtype} result=${JSON.stringify(msg.result)}` : '',
-              msg.type === 'assistant' ? JSON.stringify(msg.message?.content ?? msg.content) : '',
-              msg.type === 'system' && msg.subtype === 'init' ? JSON.stringify(msg.mcp_servers) : '',
-            )
-          }
-
-          switch (msg.type) {
-            // Raw Anthropic stream events, surfaced by includePartialMessages.
-            // This is the ONLY place spoken text arrives: there is no top-level
-            // text_delta message in the SDK union and the 'assistant' message
-            // carries no deltas either. Turn includePartialMessages off and
-            // JARVIS goes completely mute.
-            case 'stream_event': {
-              const ev = msg.event
-              if (
-                ev?.type === 'content_block_delta' &&
-                ev.delta?.type === 'text_delta' &&
-                ev.delta.text
-              ) {
-                sendTurn({ type: 'text', delta: ev.delta.text })
-              }
-              if (
-                ev?.type === 'content_block_start' &&
-                ev.content_block?.type === 'tool_use'
-              ) {
-                announceTool(ev.content_block.id, ev.content_block.name)
-              }
-              break
-            }
-
-            case 'assistant': {
-              // Fallback for builds that emit whole assistant messages rather
-              // than partial events. Deduped against the stream_event path.
-              for (const block of msg.content ?? msg.message?.content ?? []) {
-                if (block.type === 'tool_use') {
-                  announceTool(block.id, block.name)
-                }
-              }
-              break
-            }
-
-            case 'user': {
-              // Tool results come back as a user message. This is the only place
-              // a held announcement can be resolved: a refused tool arrives with
-              // is_error set and stays off the HUD, anything else ran.
-              const blocks = msg.message?.content
-              if (!Array.isArray(blocks)) break
-              for (const block of blocks) {
-                if (block?.type === 'tool_result') {
-                  settleTool(block.tool_use_id, block.is_error === true)
-                }
-              }
-              break
-            }
-
-            case 'result':
-              // A result is not automatically a success. The error subtypes
-              // carry no `result` field at all, so reporting them as 'done' with
-              // empty text is indistinguishable from a turn that simply had
-              // nothing to say — the HUD stops spinning and JARVIS stands there
-              // silent. Say what happened instead.
-              if (
-                sessionBrain &&
-                (limitHit(msg) || providerBroke(msg)) &&
-                !(cancelledAsk !== null && cancelledAsk === answering)
-              ) {
-                // Out of quota or rate-limited — or the provider answering with
-                // an error of its own (a raw "API Error: 400 …" used to be read
-                // out as the answer): rest it, move to the next best, and ask
-                // the same question there.
-                const limit = limitHit(msg)
-                markExhausted(sessionBrain, restMinutes(msg, limit))
-                if (limit) recordLimit(sessionBrain)
-                const next = currentBrain()
-                const from = PROVIDERS[sessionBrain]?.label ?? sessionBrain
-                const to = next ? PROVIDERS[next].label : null
-                const what = limit
-                  ? `${from}'s limit is reached`
-                  : claudeAuthFailed(msg)
-                    ? `${from} isn't signed in, or its subscription has ended`
-                    : `${from} isn't working right now`
-                // Picked in the menu (not Auto): stay on it, and say so.
-                const back = restMinutes(msg, limit)
-                const strict = readChoice() !== 'auto'
-                const news = strict
-                  ? `${what} on your current plan${limit ? `; it should be back in about ${back} minute${back === 1 ? '' : 's'}` : ''}. ` +
-                    `You picked ${from}, so I'm staying on it. Ask again later, or pick Auto to let me switch by myself.`
-                  : to && next !== sessionBrain
-                    ? `${what}, so I'm switching to ${to}.`
-                    : `${what}, and no other model is available right now.`
-                // Long enough to keep the provider's own numbers ("Limit 8000,
-                // Requested 9300"), which say whether it was the request's size.
-                console.log(`[jarvis] ${limit ? 'limit hit' : 'provider error'} on ${sessionBrain}: ${String(msg.result ?? msg.errors ?? '').slice(0, 600)}`)
-                sendTurn({ type: 'done', text: news })
-                if (to && next !== sessionBrain) {
-                  retryAsk = lastAsk
-                  setTimeout(() => switchBrains(null), 300)
-                }
-              } else if (msg.subtype === 'success') {
-                console.log(`[jarvis] said: ${String(msg.result ?? '').replace(/\s+/g, ' ').slice(0, 300)}`)
-                // What the request cost, so usage can be watched.
-                const u = msg.usage ?? {}
-                console.log(
-                  `[jarvis] tokens: ${u.input_tokens ?? 0} in (+${u.cache_read_input_tokens ?? 0} cached, ` +
-                    `${u.cache_creation_input_tokens ?? 0} cache-write), ${u.output_tokens ?? 0} out · ${sessionBrain ?? MODEL}`,
-                )
-                recordUsage(sessionBrain ?? 'claude', u, msg.total_cost_usd ?? null)
-                sendTurn({
-                  type: 'done',
-                  text: msg.result ?? '',
-                  costUsd: msg.total_cost_usd ?? null,
-                })
-              } else if (cancelledAsk !== null && cancelledAsk === answering) {
-                // Cancelled on purpose. The client bumps its turn counter before
-                // interrupting, so it is already discarding anything tagged with
-                // this id — sending an error would be a message nobody reads,
-                // and logging one puts a failure in the log for a feature that
-                // worked.
-                console.log('[jarvis] turn interrupted')
-              } else {
-                console.error(
-                  `[jarvis] turn failed: ${msg.subtype}`,
-                  msg.errors ?? '',
-                )
-                sendTurn({
-                  type: 'error',
-                  message: RESULT_FAILURES[msg.subtype] ?? RESULT_FAILURES.default,
-                })
-              }
-              cancelledAsk = null
-              working = false
-              IN_FLIGHT.delete(turnToken)
-              // Whatever was waiting on this turn to finish can go now. This is
-              // the only place a turn is genuinely over.
-              finishTurn?.()
-              finishTurn = null
-              // One turn's tool ids are never referred to again, and these
-              // otherwise grow for as long as the socket is open.
-              seenTools.clear()
-              heldTools.clear()
-              break
-
-            // Claude's plan limits (5-hour, weekly …), for the Model Usage box.
-            case 'rate_limit_event':
-              noteClaudeLimit(msg.rate_limit_info)
-              break
-
-            case 'system':
-              if (msg.subtype === 'init') {
-                // Servers report 'pending' until first use — they connect
-                // lazily — so only drop the ones that are actually unusable.
-                const usable = (msg.mcp_servers ?? [])
-                  .filter((s) => s.status !== 'needs-auth' && s.status !== 'failed')
-                  .map((s) => s.name)
-                send({ type: 'ready', servers: usable })
-                console.log(`[jarvis] ${usable.length} MCP servers available: ${usable.join(', ')}`)
-              }
-              break
-          }
-        }
-      } catch (err) {
-        console.error(`[jarvis] session error (${sid}):`, err)
-        send({ type: 'error', message: String(err?.message ?? err), ask: answering, session: sid })
-        // The stream is finished either way — nothing will ever be read from it
-        // again. Forget this session so its next request starts a fresh agent,
-        // rather than waiting for ever on a pump that has already stopped. The
-        // other sessions carry on.
-        end()
-      }
-    })()
-
-    function end() {
-      if (closed) return
-      closed = true
-      IN_FLIGHT.delete(turnToken)
-      deliver?.(null)
-      liveClaude.delete(session)
-      session.close?.()
-      if (conversations.get(sid) === self) conversations.delete(sid)
-      console.log(`[jarvis] session ${sid} ended`)
+      const iso = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+      IN_FLIGHT.set(run, Date.now())
+      await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal)
+    } catch (err) {
+      console.log(`[jarvis] free engine (${sid}): ${err.message}`)
+    } finally {
+      IN_FLIGHT.delete(run)
+      if (freeRuns.get(sid) === run) freeRuns.delete(sid)
     }
-
-    const self = {
-      used: Date.now(),
-      /** A request is with the agent (not finished, not cancelled). */
-      busy: () => working,
-      close: end,
-
-      ask(text, id) {
-        /**
-         * Queued behind any interrupt that is still settling.
-         *
-         * A barge-in is two messages in quick succession — interrupt, then the
-         * new question — and session.interrupt() is asynchronous. Delivering the
-         * question the instant it arrives means the agent can still be winding
-         * down the previous turn, so its last tokens are emitted after the new
-         * one has begun and land on the new turn's listener. Measured: ask "one",
-         * interrupt, ask "two", and the answer to "two" comes back as "One."
-         *
-         * Waiting costs nothing when nothing is interrupting — the chain is an
-         * already-resolved promise — and removes the cross-talk when there is.
-         */
-        lastAsk = text
-        void settling.then(async () => {
-          answering = id
-          // Undo, the check-up and routines: answered here on every AI and
-          // offline alike — instant, and the same every time.
-          const direct = await directAnswer(text).catch((err) => {
-            console.log(`[jarvis] direct answer failed: ${err.message}`)
-            return null
-          })
-          if (direct?.say) {
-            console.log(`[jarvis] direct: ${direct.say.slice(0, 160)}`)
-            if (direct.tool) sendTurn({ type: 'tool', name: `mcp__jarvis_pc__${direct.tool}` })
-            sendTurn({ type: 'text', delta: direct.say })
-            sendTurn({ type: 'done', text: direct.say })
-            return
-          }
-          if (direct?.rewrite) text = /^\[Chat\]/.test(text) ? `[Chat] ${direct.rewrite}` : direct.rewrite
-          // Offline, plain requests need no model: the time and date, and basic
-          // PC jobs (open/close an app or folder, zip, copy, move, rename, new
-          // folder, volume) run straight away instead of after tens of seconds
-          // on the local model. Anything else goes on to it.
-          if (isLocalBrain()) {
-            let quick = quickAnswer(text) ? { say: quickAnswer(text), tool: null } : null
-            if (!quick) {
-              const said = await offlineQuick(text).catch(() => null)
-              if (said) quick = { say: said, tool: null }
-            }
-            if (!quick) {
-              // Several file steps in one sentence ("open downloads, make a new
-              // folder in it, cut X and paste it there") — before the one-step
-              // shortcut, which would only open the folder.
-              try {
-                const did = await offlineFileSteps(text, { open: (p) => runPcTool('open_folder', { path: p }) })
-                if (did) quick = { say: did, tool: 'open_folder' }
-              } catch (err) {
-                console.log(`[jarvis] offline file steps failed: ${err.message}`)
-              }
-            }
-            if (!quick) {
-              try {
-                quick = await quickCommand(text, runPcTool)
-              } catch (err) {
-                console.log(`[jarvis] offline quick command failed: ${err.message}`)
-              }
-            }
-            if (quick) {
-              console.log(`[jarvis] offline quick: ${quick.tool ?? 'answer'} -> ${quick.say.slice(0, 120)}`)
-              if (quick.tool) sendTurn({ type: 'tool', name: `mcp__jarvis_pc__${quick.tool}` })
-              sendTurn({ type: 'text', delta: quick.say })
-              sendTurn({ type: 'done', text: quick.say })
-              return
-            }
-          }
-          // The local model needs its server up (started on demand).
-          if (isLocalBrain() && !(await startOllama())) console.log('[jarvis] Ollama would not start - the local model cannot answer')
-          working = true
-          IN_FLIGHT.set(turnToken, Date.now())
-          if (deliver) {
-            const resolve = deliver
-            deliver = null
-            resolve(text)
-          } else {
-            inbox.push(text)
-          }
-        })
-      },
-
-      interrupt() {
-        // Marks the turn in flight as cancelled on purpose, so the failed result
-        // it is about to produce is not reported as a fault.
-        cancelledAsk = answering
-        // Held so the next question can wait for it rather than racing it.
-        const stopped = turnFinished()
-        settling = Promise.resolve(session.interrupt?.())
-          .catch(() => {})
-          .then(() =>
-            Promise.race([
-              stopped,
-              new Promise((r) => setTimeout(r, SETTLE_CAP_MS)),
-            ]),
-          )
-      },
-    }
-    return self
   }
-  // </conversation>
-
-  // The window's own session is ready from the start.
-  conversation('main')
 
   /** The session a frame names: 'main' unless it says otherwise. */
   const sessionOf = (msg) =>
@@ -3493,58 +2873,18 @@ wss.on('connection', (socket) => {
         : tidyAttached(text.replace(/^\[.*?\]\s*/, '')).slice(0, 300)
       popupState.said = ''
       popupState.tool = ''
-      // The free engine (branch free-engine): JARVIS_FREE_ENGINE=1 sends every
-      // question there instead of the Claude engine. Same reply format.
-      if (process.env.JARVIS_FREE_ENGINE === '1') {
-        const id = typeof msg.id === 'string' ? msg.id : null
-        const run = new AbortController()
-        freeRuns.set(sid, run)
-        askStreaming(text, (ev) => send({ ...ev, ask: id, session: sid }), run.signal)
-          .catch((err) => console.log(`[jarvis] free engine: ${err.message}`))
-          .finally(() => { if (freeRuns.get(sid) === run) freeRuns.delete(sid) })
-        return
-      }
-      // No AI at all: Claude not signed in, no free AI connected, no local
-      // model. Say how to fix it instead of failing on a login that isn't there.
-      // The model picked in the menu can't answer (not signed in, at its limit
-      // …): say why, rather than quietly using a different one.
-      const notNow = whyNot()
-      if (notNow || !currentBrain()) {
-        const how = notNow
-          ? notNow
-          : brainState().online
-            ? "I've no AI to think with yet. Claude isn't signed in, and no free AI is connected. Open Customize, then AI accounts, and sign in to Gemini or OpenRouter. They're free and only take a minute."
-            : "The internet is down and there's no local model installed, so I can't think until it's back."
-        popupState.said = how
-        send({ type: 'done', text: how, ask: typeof msg.id === 'string' ? msg.id : null, session: sid })
-        return
-      }
-      conversation(sid).ask(text, typeof msg.id === 'string' ? msg.id : null)
+      // Every question goes to the free engine. Same reply format as before.
+      void answer(sid, text, typeof msg.id === 'string' ? msg.id : null)
     }
 
+    // Stop: end the reply running in this session, if there is one.
     if (msg.type === 'interrupt') {
-      conversations.get(sessionOf(msg))?.interrupt()
-      // The free engine: stop its reply in this session, if one is running.
       freeRuns.get(sessionOf(msg))?.abort()
     }
 
-    // The window switched to (or opened) a chat: start its agent now, while
-    // the user is still typing or speaking. Starting the agent and its tool
-    // servers is what made the first question of a chat take ~4.5 s instead
-    // of ~1 s (measured); warm, that wait is gone. An idle agent makes no
-    // requests and costs no tokens. The session limit (MAX_SESSIONS) holds.
-    if (msg.type === 'warm') {
-      const sid = sessionOf(msg)
-      if (!conversations.has(sid)) {
-        conversation(sid)
-        console.log(`[jarvis] warmed up ${sid === 'main' ? 'the main conversation' : `chat ${sid}`}`)
-      }
-    }
-
-    // A session closed in the window: its agent stops and is freed.
+    // A session closed in the window: its reply, if any, stops.
     if (msg.type === 'end-session') {
-      const sid = sessionOf(msg)
-      if (sid !== 'main') conversations.get(sid)?.close()
+      freeRuns.get(sessionOf(msg))?.abort()
     }
 
     // The window finished the offline greeting: the listener may listen now.
@@ -3580,6 +2920,6 @@ wss.on('connection', (socket) => {
     console.log('[jarvis] client disconnected')
     clearInterval(heartbeat)
     CLIENTS.delete(socket)
-    for (const c of [...conversations.values()]) c.close()
+    for (const run of freeRuns.values()) run.abort()
   })
 })

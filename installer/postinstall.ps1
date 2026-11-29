@@ -245,7 +245,7 @@ if ((Want 'WakeModel') -and ($Listener -or $Offline)) {
   }
 }
 
-# Offline mode: speech (Whisper, large Vosk) and answers (Ollama).
+# Offline mode: offline speech (Whisper, or the large Vosk model).
 if ((Want 'Offline') -and $Offline) {
   Step 'Offline speech (Whisper)'
   # Whisper reads offline commands. The large Vosk model (1 GB) is only the
@@ -282,7 +282,12 @@ if ((Want 'Offline') -and $Offline) {
     elseif (Get-Zip 'https://alphacephei.com/vosk/models/vosk-model-en-in-0.5.zip' $vosk 'the large Vosk speech model (about 1 GB)') { Ok 'Whisper could not be downloaded; the large Vosk model is used instead' }
   }
 
-  Step 'Offline answers (Ollama and the qwen3 4B model, about 2.5 GB)'
+}
+
+# The AI model M.O.R.P.H.A. thinks with: Ollama and qwen3 4B, for every setup
+# type (the app has no other brain).
+if (Want 'Brain') {
+  Step 'The AI model (Ollama and qwen3 4B, about 2.5 GB)'
   $exe = (Get-Command ollama -ErrorAction SilentlyContinue).Source
   if (-not $exe) {
     Winget-Install 'Ollama.Ollama' 'Ollama'
@@ -296,7 +301,7 @@ if ((Want 'Offline') -and $Offline) {
       $srv = Start-Process -FilePath $exe -ArgumentList 'serve' -WindowStyle Hidden -PassThru
       for ($i = 0; $i -lt 30 -and -not (& $up); $i++) { Start-Sleep 1 }
     }
-    Info 'downloading the offline model (qwen3:4b-instruct)...'
+    Info 'downloading the AI model (qwen3:4b-instruct)...'
     # Through Ollama's own API, which reports how far it is, one line per
     # percent (the command line's progress bar redraws one line and would
     # show nothing in the setup window until the end).
@@ -317,15 +322,15 @@ if ((Want 'Offline') -and $Offline) {
           $key = "$($j.digest) $pc"
           $s = "$([math]::Round($j.completed / 1MB)) of $([math]::Round($j.total / 1MB)) MB ($pc%)"
         } else { $key = $j.status; $s = $j.status }
-        if ($key -ne $shown) { $shown = $key; Write-Host "        Downloading the offline AI model: $s" }
+        if ($key -ne $shown) { $shown = $key; Write-Host "        Downloading the AI model: $s" }
       }
       $rd.Close()
     } catch { Info "Ollama's API did not answer: $($_.Exception.Message)" }
     if (-not $pulled) { & $exe pull qwen3:4b-instruct 2>&1 | Out-Host; $pulled = ($LASTEXITCODE -eq 0) }
-    if ($pulled) { Ok 'offline model ready (M.O.R.P.H.A. starts Ollama only when it is needed)' }
-    else { Problem 'The offline model could not be downloaded. Later, run:  ollama pull qwen3:4b-instruct' }
+    if ($pulled) { Ok 'AI model ready (M.O.R.P.H.A. starts Ollama only when it is needed)' }
+    else { Problem 'The AI model could not be downloaded, so M.O.R.P.H.A. cannot answer yet. Run:  ollama pull qwen3:4b-instruct' }
     if ($srv) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue }
-  } else { Problem 'Ollama is not installed (offline answers). Get it from https://ollama.com, then run the setup file again.' }
+  } else { Problem 'Ollama is not installed, so M.O.R.P.H.A. cannot answer yet. Get it from https://ollama.com, then run the setup file again.' }
 }
 
 # The desktop switches: "MORPHA - ON / OFF" (the kill switch: M.O.R.P.H.A.

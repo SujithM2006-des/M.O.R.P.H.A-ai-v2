@@ -97,6 +97,8 @@ Name: "autostart"; Description: "Listen for ""Hey Morpha"" from Windows sign-in"
 [Files]
 Source: "{#Stage}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\jarvis.ico"; DestDir: "{app}\installer"; Flags: ignoreversion
+; Run before the files are copied (PrepareToInstall below), from the setup's temp folder.
+Source: "{#Stage}\app\installer\stop-morpha.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\installer\launch.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\installer\jarvis.ico"; Comment: "Start M.O.R.P.H.A."
@@ -222,6 +224,21 @@ begin
   WizardForm.ProgressGauge.Style := npbstNormal;
   WizardForm.ProgressGauge.Max := Total;
   WizardForm.ProgressGauge.Position := N;
+end;
+
+{ Before any file is copied: a M.O.R.P.H.A. running from this folder is
+  stopped (stop-morpha.ps1). Its bridge holds files in node_modules open, and
+  the packages step then failed half-way, leaving an app that could not start. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  WizardForm.StatusLabel.Caption := 'Closing M.O.R.P.H.A. if it is running...';
+  ExtractTemporaryFile('stop-morpha.ps1');
+  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
+       ExpandConstant('{tmp}\stop-morpha.ps1') + '" -App "' + ExpandConstant('{app}') + '"',
+       '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 { After the files are copied: what a file copy cannot do, one step at a time. }

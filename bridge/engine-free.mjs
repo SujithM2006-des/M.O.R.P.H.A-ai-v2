@@ -37,6 +37,13 @@ export async function claudeWrite(instruction) {
 const MODEL = process.env.JARVIS_FREE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
 
 export function freeModel() {
+  // JARVIS_ENGINE=mistral: Mistral's hosted models (free plan, no card; needs MISTRAL_API_KEY).
+  if (process.env.JARVIS_ENGINE === 'mistral') {
+    const key = process.env.MISTRAL_API_KEY
+    if (!key) throw new Error('Set MISTRAL_API_KEY to use Mistral.')
+    const mistral = createOpenAICompatible({ name: 'mistral', baseURL: 'https://api.mistral.ai/v1', apiKey: key })
+    return mistral(process.env.JARVIS_MISTRAL_MODEL ?? 'mistral-small-latest')
+  }
   // JARVIS_ENGINE=cerebras: Cerebras's fast hosted models (needs CEREBRAS_API_KEY).
   if (process.env.JARVIS_ENGINE === 'cerebras') {
     const key = process.env.CEREBRAS_API_KEY

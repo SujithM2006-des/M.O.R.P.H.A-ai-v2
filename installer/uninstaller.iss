@@ -15,7 +15,7 @@
 ;   MORPHA-Uninstall.exe /VERYSILENT  nothing shown (memory is still kept)
 
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "2.1.0"
 #endif
 #ifndef Stage
   #define Stage "..\build-stage"

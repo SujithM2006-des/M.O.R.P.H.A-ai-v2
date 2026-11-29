@@ -1,6 +1,6 @@
 # Builds the M.O.R.P.H.A. setup file:  MORPHA-Setup-<version>.exe
 #
-#   powershell -ExecutionPolicy Bypass -File installer\build.ps1 [-Version 2.0.0] [-Out <folder>]
+#   powershell -ExecutionPolicy Bypass -File installer\build.ps1 [-Version 2.1.0] [-Out <folder>]
 #
 # Nothing in the project or in ~/.jarvis is changed. Only git-tracked files
 # (plus this installer folder) are copied to a temporary staging folder, so
@@ -10,7 +10,7 @@
 # deleted again. Needs Inno Setup 6:  winget install JRSoftware.InnoSetup --scope user
 
 param(
-  [string]$Version = '2.0.0',
+  [string]$Version = '2.1.0',
   [string]$Out = (Join-Path $env:USERPROFILE 'Downloads\jarvis final')
 )
 

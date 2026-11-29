@@ -80,7 +80,7 @@ no subscription and no daily limit, and it keeps working without the internet.
 
 ### The easy way: the setup file
 
-Run **`MORPHA-Setup-2.0.0.exe`** — a normal Windows installer (no admin
+Run **`MORPHA-Setup-2.1.0.exe`** — a normal Windows installer (no admin
 needed). It shows the licence, lets you choose Standard (online, with the
 "Hey Morpha" wake word), Full (also works offline) or Minimal, installs what is
 missing (Node.js, Python 3.11, Chrome, ffmpeg, and Ollama for offline mode)
@@ -93,7 +93,7 @@ To build the setup file yourself (needs Inno Setup 6:
 `winget install JRSoftware.InnoSetup --scope user`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File installer\build.ps1   # -> Downloads\jarvis final\MORPHA-Setup-2.0.0.exe
+powershell -ExecutionPolicy Bypass -File installer\build.ps1   # -> Downloads\jarvis final\MORPHA-Setup-2.1.0.exe
 ```
 
 It packages only the files in git, so `.env.local` and your own look never get

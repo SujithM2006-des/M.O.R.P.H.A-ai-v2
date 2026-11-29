@@ -2,7 +2,7 @@
 ;
 ; Built by installer\build.ps1, which stages the git-tracked files (never
 ; secrets or personal files) and passes:
-;   /DAppVersion=2.0.0  /DStage=<staging folder>  /DOutDir=<where the .exe goes>
+;   /DAppVersion=2.1.0  /DStage=<staging folder>  /DOutDir=<where the .exe goes>
 ;
 ; The setup installs per user (no admin needed), shows the licence and
 ; copyright, lets the user pick the wake word and the offline mode, then runs
@@ -11,7 +11,7 @@
 ; models, prerequisites).
 
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "2.1.0"
 #endif
 #ifndef Stage
   #define Stage "..\build-stage"
@@ -120,6 +120,12 @@ Filename: "{sys}\wscript.exe"; Parameters: """{app}\installer\launch.vbs"""; Des
 ; Shortcuts from before the rename (J.A.R.V.I.S. -> M.O.R.P.H.A.).
 Type: filesandordirs; Name: "{userprograms}\J.A.R.V.I.S."
 Type: files; Name: "{autodesktop}\J.A.R.V.I.S..lnk"
+; Files from before 2.1.0 that are no longer part of M.O.R.P.H.A.: a file copy
+; alone would leave them behind in an updated install.
+Type: files; Name: "{app}\bridge\litellm.mjs"
+Type: files; Name: "{app}\bridge\policy.mjs"
+Type: files; Name: "{app}\src\lib\anthropic.ts"
+Type: files; Name: "{app}\scripts\try-ollama.mjs"
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\uninstall.ps1"" -App ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "StopJarvis"

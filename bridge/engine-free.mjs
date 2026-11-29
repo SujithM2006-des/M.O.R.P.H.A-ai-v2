@@ -37,6 +37,13 @@ export async function claudeWrite(instruction) {
 const MODEL = process.env.JARVIS_FREE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
 
 export function freeModel() {
+  // JARVIS_ENGINE=cerebras: Cerebras's fast hosted models (needs CEREBRAS_API_KEY).
+  if (process.env.JARVIS_ENGINE === 'cerebras') {
+    const key = process.env.CEREBRAS_API_KEY
+    if (!key) throw new Error('Set CEREBRAS_API_KEY to use Cerebras.')
+    const cerebras = createOpenAICompatible({ name: 'cerebras', baseURL: 'https://api.cerebras.ai/v1', apiKey: key })
+    return cerebras(process.env.JARVIS_CEREBRAS_MODEL ?? 'llama3.1-8b')
+  }
   // JARVIS_ENGINE=ollama: the local model (no daily limit; slower, weaker at tools).
   if (process.env.JARVIS_ENGINE === 'ollama') {
     const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama' })

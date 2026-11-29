@@ -161,8 +161,8 @@ export async function resolveUserPath(input) {
  * pages should never be talked into listing SSH keys. System folders are
  * refused for anything that changes files.
  */
-const SECRET_SEGMENTS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.claude', '.ollama', join('.config', 'gh')]
-const SECRET_FILES = /^(\.env(\..*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.claude\.json|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|kdbx))$/i
+const SECRET_SEGMENTS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.ollama', join('.config', 'gh')]
+const SECRET_FILES = /^(\.env(\..*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|kdbx))$/i
 
 /**
  * Also private: the app's own data folder (memory, keys, its Chrome logins,

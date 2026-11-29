@@ -36,9 +36,8 @@ Both are also in the Start menu.
 After setup
 -----------
   - M.O.R.P.H.A. opens and asks your name and how you want it to sound.
-  - To think, it needs at least one AI account. The free ones (Gemini,
-    OpenRouter) are set up from its Customize screen by signing in -
-    nothing to copy or paste. A Claude subscription is optional.
+  - It thinks with a free model on this PC (installed by the setup file):
+    no account, no subscription and no daily limit.
   - Say "health check" at any time: it tells you what is missing and how to
     fix it.
 

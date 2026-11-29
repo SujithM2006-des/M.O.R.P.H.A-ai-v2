@@ -7,12 +7,6 @@ rem The window opens at once on the loading screen (scripts\splash.html, read
 rem straight from disk), which shows progress and switches to JARVIS by itself
 rem the moment the brain and the interface are both up.
 cd /d "%~dp0"
-rem Gmail, Calendar & Drive (account connectors) are switched on in Customize,
-rem not here: their tools ride along with every request and cost usage.
-
-rem The free engine (branch free-engine): every question goes to the local model.
-rem Remove this line to go back to the Claude engine.
-set "JARVIS_FREE_ENGINE=1"
 set "SPLASH=%~dp0scripts\splash.html"
 set "SPLASH=file:///%SPLASH:\=/%"
 

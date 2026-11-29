@@ -12,7 +12,6 @@ publishers) and are not modified.
 Runtime and interface
   Node.js ......................... MIT and others (nodejs.org)
   React, Vite ..................... MIT
-  Claude Agent SDK (Anthropic) .... see its package licence
   ws, zod and other npm packages .. see node_modules\<package>\LICENSE
   Fonts (Orbitron, Inter, Chakra Petch, JetBrains Mono) ... SIL Open Font License 1.1
   Sounds .......................... see public\audio\CREDITS.md
@@ -37,6 +36,6 @@ Documents and media
   youtube-transcript-api .......... MIT
   ffmpeg .......................... LGPL / GPL (installed separately)
 
-Online services (Google Gemini and Flow, OpenRouter, Anthropic Claude,
-ChatGPT, WhatsApp) are used through the user's own accounts and are subject to
+Online services (Google Gemini and Flow, OpenRouter, ChatGPT, WhatsApp)
+are used through the user's own accounts and are subject to
 their own terms of service.

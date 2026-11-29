@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage 'app'), $Out | Out-N
 # --- the app: tracked files only ---------------------------------------------
 $files = @(git -C $repo ls-files) + @(git -C $repo ls-files --others --exclude-standard -- installer) | Sort-Object -Unique
 # Not for users: the developer's tool settings, the test suite, the bug log.
-$skip = '^(\.claude/|\.github/|test/|\.oxlintrc\.json$|BUG-REPORT\.md$|installer/build\.ps1$|scripts/try-ollama\.mjs$)'
+$skip = '^(\.github/|test/|\.oxlintrc\.json$|BUG-REPORT\.md$|installer/build\.ps1$)'
 $count = 0
 foreach ($f in $files) {
   if ($f -match $skip) { continue }

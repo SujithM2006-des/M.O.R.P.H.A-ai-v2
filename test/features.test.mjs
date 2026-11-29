@@ -1,5 +1,5 @@
 // Tests for the newer bridge features: customisation checks, the conversation
-// journal, attachments, PDF formatting and the customisation policy. Run with
+// journal, attachments and PDF formatting. Run with
 // `npm test` (node --test), alongside the security tests in this folder.
 //
 // The journal is pointed at a throwaway home folder before it is loaded, so
@@ -19,7 +19,6 @@ const { onlyGoogleFonts, layoutProblems } = await import('../bridge/customize.mj
 const journal = await import('../bridge/journal.mjs')
 const { composeWithAttachments, tidyAttached } = await import('../bridge/attachments.mjs')
 const { markdownToHtml } = await import('../bridge/documents.mjs')
-const { decideTool } = await import('../bridge/policy.mjs')
 
 test.after(() => rmSync(home, { recursive: true, force: true }))
 
@@ -83,14 +82,4 @@ test('PDF images: a real local picture becomes a figure, anything else stays tex
   assert.match(html, /<figure><img src="file:\/\/\/[^"]+shot\.png" alt="The dashboard"><figcaption>The dashboard<\/figcaption><\/figure>/)
   assert.doesNotMatch(markdownToHtml('![x](https://evil.example/a.png)'), /<img/)
   assert.doesNotMatch(markdownToHtml(`![x](${join(home, 'missing.png')})`), /<img/)
-})
-
-test('customisation tools that rewrite files need write access', () => {
-  for (const t of ['ui_style_apply', 'ui_layout_apply', 'ui_layout_reset']) {
-    assert.equal(decideTool(`mcp__jarvis_custom__${t}`, false), false)
-    assert.equal(decideTool(`mcp__jarvis_custom__${t}`, true), true)
-  }
-  for (const t of ['ui_layout_inspect', 'voice_analyze', 'voice_set']) {
-    assert.equal(decideTool(`mcp__jarvis_custom__${t}`, false), true)
-  }
 })

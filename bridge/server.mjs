@@ -430,9 +430,6 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
 import { renderPage } from './page.mjs'
-import {
-  decideTool as decidePolicy,
-} from './policy.mjs'
 
 const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
 
@@ -573,12 +570,6 @@ const DISABLED = new Set([
   // And whatever this person switched off in setup (~/.jarvis/profile.json).
   ...FEATURES.filter((f) => readProfile().features[f] === false),
 ])
-
-/**
- * The tool policy lives in policy.mjs so it can be tested on its own. Bound to
- * this process's write setting once, so everything below reads as before.
- */
-const decideTool = (name) => decidePolicy(name, ALLOW_WRITES)
 
 /**
  * JARVIS's own working folder (~/.jarvis/workspace, or JARVIS_WORKSPACE),

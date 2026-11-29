@@ -5,17 +5,12 @@
 A voice assistant with an Iron Man–style interface that actually runs your PC.
 Say **"Hey Morpha"** — even when he's switched off — and he opens, listens, and
 gets on with it: opening apps and folders, finding and moving files, sending
-WhatsApp messages and files, setting reminders, reading your screen, checking
-your mail and calendar, and answering like the JARVIS from the films.
+WhatsApp messages and files, setting reminders, reading your screen, and
+answering like the JARVIS from the films.
 
 The face is a web page (React + Vite + Three.js) in its own Chrome window. The
-brain runs through the Claude Agent SDK, and **no Claude subscription is
-needed**: sign in to Gemini or OpenRouter in setup (free, with your Google
-account — no key to copy) and Morpha thinks with those. If you do have a Claude
-plan, sign in once in Claude Code and Morpha uses Claude first, switching to the
-free AIs by himself when Claude is at its limit or signed out. With no internet,
-a local model (Ollama) answers. Claude-only extras: Gmail, Calendar & Drive
-through your Claude account.
+brain is **free**: a local model on your PC (Ollama) answers, with no account,
+no subscription and no daily limit, and it keeps working without the internet.
 
 ---
 
@@ -44,7 +39,6 @@ through your Claude account.
 - **Reminders and timers** — spoken aloud with a Windows notification
 - **Scheduled WhatsApp messages** — "wish Sarah happy birthday at 12 am"
 - **Weather**, and a **morning briefing** ("good morning, Morpha")
-- **Gmail and Google Calendar** through your Claude account's connectors
 
 **Circle to Search**
 - Say "circle to search" (or click ◯ on the onscreen panel), draw around
@@ -70,13 +64,8 @@ through your Claude account.
 ## Requirements
 
 - **Windows 10 or 11**
-- **An AI to think with — any one of these, free or paid:**
-  - **Free:** a Gemini or OpenRouter key (each has a free plan; sign in with
-    Google, no card). Set one up in Setup.
-  - **Free, offline:** a local model through Ollama, no account at all.
-  - **Paid, optional:** a Claude subscription, signed in through Claude Code. Morpha
-    uses Claude first when it is signed in, and switches to the free AIs when Claude
-    is at its limit. Claude Code is not required otherwise.
+- **Ollama and a local model** — the setup file installs both (`qwen3:4b-instruct`,
+  about 2.5 GB). No account needed. A PC with 8 GB of RAM or more is best.
 - **Node.js 20+** — <https://nodejs.org>. The setup file installs it for you if it is
   missing; you only need it yourself when running from source.
 - **Google Chrome**
@@ -183,10 +172,6 @@ Open it again any time from the **Profile** button in the sidebar. Your profile,
 memory and history stay on your own PC in `%USERPROFILE%\.jarvis` — nothing of
 yours is in this repository, and nothing of anyone else's is in your copy.
 
-The brain works on any free or paid AI you set up in Setup. If you use Claude, sign
-in to **your own** account (`claude` in a terminal) — every copy uses its owner's
-account, and nothing is shared between copies.
-
 M.O.R.P.H.A. was created by **Sujith M**. That is fixed in the code
 (`bridge/profile.mjs`), not a setting, and he will always say so.
 
@@ -230,7 +215,7 @@ Linked devices).
 
 ```
  ┌ wake listener (Python) ┐   POST /wake      ┌─ bridge (Node, :8787) ───────────────┐
- │ openWakeWord, offline  │ ────────────────► │ Claude Agent SDK = Claude Code       │
+ │ openWakeWord, offline  │ ────────────────► │ free engine (local model, Ollama)    │
  │ starts M.O.R.P.H.A. if off   │                   │ tools: PC, WhatsApp, memory,         │
  └────────────────────────┘                   │ reminders, weather, HUD, browser     │
                                               │ scheduler · /status · tool policy    │
@@ -243,7 +228,8 @@ Linked devices).
 - `start-jarvis.bat` opens `scripts/splash.html` (the loading screen) straight
   from disk, starts the bridge and the interface, and the loading screen switches
   to the interface (`http://localhost:5188`) the moment both answer.
-- The **bridge** (`bridge/server.mjs`) runs Claude Code headless and gives it
+- The **bridge** (`bridge/server.mjs`) answers with the free engine
+  (`bridge/engine-free.mjs`, a local model through Ollama) and gives it
   M.O.R.P.H.A.'s tools: `bridge/pc.mjs` and `bridge/desktop.mjs` (the PC),
   `bridge/whatsapp.mjs` (WhatsApp Web via Playwright), `bridge/assistant.mjs`
   (memory, reminders, weather) and `bridge/telemetry.mjs` (HUD readings).

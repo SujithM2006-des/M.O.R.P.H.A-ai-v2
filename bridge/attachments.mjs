@@ -12,7 +12,7 @@ import { protectedProblem, ps } from './pc.mjs'
  * work with — "summarise this PDF", "what's in this photo", "fix this code".
  *
  * Each file is copied into the temp folder, which his file tools are allowed to
- * read (policy.mjs: workspace + temp only), so the user's own folders stay
+ * read (workspace + temp only), so the user's own folders stay
  * closed to them. There, the Read tool shows images and PDFs as they are and
  * reads text and code. Word, Excel and PowerPoint it cannot open, so those are
  * turned into a .txt beside the copy. The copies are cleared after a day.

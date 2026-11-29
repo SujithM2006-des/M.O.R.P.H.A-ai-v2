@@ -2,7 +2,7 @@
 //
 //   node --test test/
 //
-// Nothing here talks to Claude: the agent session only starts once a browser
+// Nothing here asks the model anything: a question is only sent once a browser
 // opens the socket, and these tests never get that far.
 
 import { test, before, after } from 'node:test'

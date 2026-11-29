@@ -10,7 +10,7 @@ After the fixes: type check clean · lint passes · tests 30 passed, 0 failed ·
 | # | Problem | Status | How it was checked |
 |---|---|---|---|
 | 1 | Gemini, Groq and OpenRouter stuck on "starting" when LiteLLM took over 30 s to start | ✅ Fixed — Jarvis keeps checking (up to 5 minutes) and marks them ready as soon as LiteLLM answers | Code reviewed; LiteLLM started in time on the retest, so the slow path itself didn't run |
-| 2 | Picking a model that isn't ready silently answered with Claude | ✅ Fixed — the menu says who is really answering: "Groq · starting → Claude" | Simulated in the browser |
+| 2 | Picking a model that isn't ready silently answered with another model | ✅ Fixed — the menu says who is really answering: "Groq · starting → OpenRouter" | Simulated in the browser |
 | 3 | Calendar filled in 9:00 AM even when that had passed, and saved past entries that never reminded you | ✅ Fixed — suggests the next whole hour today (12:00 at 11:42), and a past time is refused: "That time has already passed — pick a later one." | Tested |
 | 4 | "Sessions, usage & more ↓" covered the text box and mic on a phone-size window | ✅ Fixed — not shown at phone width (the panels follow the text box there) | Tested at 400 px |
 | 5 | No tab icon, and a 404 error on every load | ✅ Fixed — `index.html` links `favicon.svg` | Tested: no console errors at all |
@@ -38,7 +38,7 @@ Also tidied: an unused variable in `bridge/chrome.mjs`, and a duplicated
 
 Checked and **not bugs** (earlier report was wrong):
 - **"Another session made tools always load"**: those settings were already
-  in the committed code before tool search was turned on, and the 36% Claude
+  in the committed code before tool search was turned on, and the 36%
   saving was measured with them in place. Nothing was undone.
 - **"Weather city jumps"**: Windows location places this PC in Namakkal now;
   the earlier Tambaram reading was where the PC was then.
@@ -89,7 +89,7 @@ Still open:
   is the older **jarvis_v1**, which was not changed.
 
 ## Worth knowing
-- **Two Claude sessions editing this folder at once** caused the wrong commit
+- **Two coding sessions editing this folder at once** caused the wrong commit
   message on `a46d0dc`. Use one session at a time.
 - **Known limits (not bugs):**
   - Groq's free plan allows about one question a minute.

@@ -1,162 +1,127 @@
-import { BACKEND } from '../config'
-import * as direct from './anthropic'
 import * as bridge from './bridge'
-import type { AskHandlers, Msg } from './anthropic'
+import type { AskHandlers } from './bridge'
 import type { Blade, Panel } from '../store'
 
-export type { AskHandlers, Msg }
+export type { AskHandlers }
 export type { ConnectionState } from './bridge'
 
 /**
- * Picks the brain. Both backends answer a question and stream text and tool
- * events back; they differ in where they run and what they can reach.
- *
- *   bridge — a local Node process running the Claude Agent SDK. Uses your
- *            existing Claude Code login, so no API key, and every MCP server
- *            you have configured is available, including local stdio ones.
- *
- *   direct — the browser calls the Claude API itself. No process to run and it
- *            deploys as a static site, but it needs an API key in the bundle
- *            and can only use remote HTTP MCP servers.
+ * The brain: the local bridge (bridge/server.mjs), which answers every
+ * question with the free engine. Conversation state lives in the bridge, so
+ * no history is threaded through here.
  */
-
-export const usingBridge = BACKEND === 'bridge'
-
-/** Conversation state lives in the bridge session, so history is only threaded
- *  through on the direct path. */
 export async function ask(
   prompt: string,
-  history: Msg[],
   handlers: AskHandlers,
   session = 'main',
 ): Promise<{ text: string; tools: string[] }> {
-  return usingBridge
-    ? bridge.ask(prompt, handlers, session)
-    : direct.ask([...history, { role: 'user', content: prompt }], handlers)
+  return bridge.ask(prompt, handlers, session)
 }
 
-/** The window is now in this session: start its agent before the first question. */
+/** The window is now in this session. */
 export function warmSession(session: string): void {
-  if (usingBridge) bridge.warmSession(session)
+  bridge.warmSession(session)
 }
 
-/** A session closed in the window: its agent in the bridge is freed. */
+/** A session closed in the window: its reply in the bridge, if any, stops. */
 export function endSession(session: string): void {
-  if (usingBridge) bridge.endSession(session)
+  bridge.endSession(session)
 }
 
 export async function warm(): Promise<void> {
-  if (usingBridge) await bridge.warmBridge()
+  await bridge.warmBridge()
 }
 
-/** The bridge reports its server list twice — from config on connect, then
- *  with live status once the agent boots — so the HUD subscribes. */
+/** The bridge reports its server list on connect, so the HUD subscribes. */
 export function watchServers(fn: (servers: string[]) => void): void {
-  if (usingBridge) bridge.watchServers(fn)
+  bridge.watchServers(fn)
 }
 
 /** HUD panels are pushed mid-turn by the `display` tool, not returned by ask(). */
 export function watchPanels(fn: (panel: Panel) => void): void {
-  if (usingBridge) bridge.watchPanels(fn)
+  bridge.watchPanels(fn)
 }
 
-/** Blades — the big surface — arrive the same way, from the `blade` tool. Like
- *  panels and the ui_* commands, this is a bridge capability: the direct path
- *  has no channel for a server to volunteer anything mid-turn. */
+/** Blades — the big surface — arrive the same way, from the `blade` tool. */
 export function watchBlades(fn: (blade: Blade) => void): void {
-  if (usingBridge) bridge.watchBlades(fn)
+  bridge.watchBlades(fn)
 }
 
-/**
- * Redressing the interface — theme, reactor, orbiting objects, effects — is a
- * bridge capability, like panels. The `ui_*` tools live in an in-process MCP
- * server inside the bridge and push straight down the open socket, mid-turn.
- * The direct path has no such channel: the browser talks to the Messages API
- * over one-shot HTTPS requests and gets back an answer, with nowhere for a
- * server to volunteer anything. On that backend this watcher simply never
- * fires and the interface stays exactly as it ships.
- */
+/** Redressing the interface — theme, reactor, orbiting objects, effects. */
 export function watchUi(fn: (op: string, args: any) => void): void {
-  if (usingBridge) bridge.watchUi(fn)
+  bridge.watchUi(fn)
 }
 
-/** Reminders and timers falling due: spoken without being asked. Bridge only. */
+/** Reminders and timers falling due: spoken without being asked. */
 export function watchAnnounce(fn: (text: string) => void): void {
-  if (usingBridge) bridge.watchAnnounce(fn)
+  bridge.watchAnnounce(fn)
 }
 
-/** "Hey Jarvis" detected by the background wake listener. Bridge only. */
+/** "Hey Jarvis" detected by the background wake listener. */
 export function watchRemoteWake(fn: () => void): void {
-  if (usingBridge) bridge.watchRemoteWake(fn)
+  bridge.watchRemoteWake(fn)
 }
 
-/** Requests typed into the onscreen popup. Bridge only. */
+/** Requests typed into the onscreen popup. */
 export function watchPopupAsk(fn: (text: string) => void): void {
-  if (usingBridge) bridge.watchPopupAsk(fn)
+  bridge.watchPopupAsk(fn)
 }
 
-/** Circle to Search results (path of the cropped image). Bridge only. */
+/** Circle to Search results (path of the cropped image). */
 export function watchCircle(fn: (path: string) => void): void {
-  if (usingBridge) bridge.watchCircle(fn)
+  bridge.watchCircle(fn)
 }
 
-/** Microphone mute from the popup. Bridge only. */
+/** Microphone mute from the popup. */
 export function watchMute(fn: (on: boolean) => void): void {
-  if (usingBridge) bridge.watchMute(fn)
+  bridge.watchMute(fn)
 }
 
-/** The popup's mic button. Bridge only. */
+/** The popup's mic button. */
 export function watchMic(fn: () => void): void {
-  if (usingBridge) bridge.watchMic(fn)
+  bridge.watchMic(fn)
 }
 
-/** Offline: greet as online before the background listener hears the command. Bridge only. */
+/** Offline: greet as online before the background listener hears the command. */
 export function watchGreet(fn: () => Promise<void>): void {
-  if (usingBridge) bridge.watchGreet(fn)
+  bridge.watchGreet(fn)
 }
 
-/** Answer a named request from the bridge (voice-analyze, voice-set). Bridge only. */
+/** Answer a named request from the bridge (voice-analyze, voice-set). */
 export function handleRequest(
   kind: string,
   fn: (msg: Record<string, unknown>) => Promise<Record<string, unknown>>,
 ): void {
-  if (usingBridge) bridge.handleRequest(kind, fn)
+  bridge.handleRequest(kind, fn)
 }
 
-/** The window's phase, shown on the onscreen popup. Bridge only. */
+/** The window's phase, shown on the onscreen popup. */
 export function reportPhase(phase: string): void {
-  if (usingBridge) bridge.reportPhase(phase)
+  bridge.reportPhase(phase)
 }
 
-/** The words as they are spoken, shown live on the onscreen popup. Bridge only. */
+/** The words as they are spoken, shown live on the onscreen popup. */
 export function reportPartial(text: string): void {
-  if (usingBridge) bridge.reportPartial(text)
+  bridge.reportPartial(text)
 }
 
 /**
- * The one thing the bridge asks US for.
- *
- * Every other channel here is the bridge volunteering something mid-turn. A
- * camera frame is the exception — the hardware is in the browser and the model
- * is in the bridge — so this handler answers a request rather than receiving a
- * push. Bridge-only for the same reason as the rest: the direct path is one-shot
- * HTTPS, with nowhere for a request to arrive.
+ * The one thing the bridge asks US for: a camera frame. The hardware is in the
+ * browser and the tools are in the bridge, so this answers a request rather
+ * than receiving a push.
  */
 export function watchCapture(
   fn: (req: bridge.CaptureRequest) => Promise<bridge.CaptureResult>,
 ): void {
-  if (usingBridge) bridge.watchCapture(fn)
+  bridge.watchCapture(fn)
 }
 
 /**
- * Barge-in. Stops the answer on both paths and settles whatever `ask()` call
- * is outstanding, so the caller's await always returns — on the bridge by
- * interrupting the agent and resolving with the text so far, on the direct
- * path by aborting the stream so the model stops generating and billing.
+ * Barge-in. Stops the answer and settles whatever `ask()` call is
+ * outstanding, so the caller's await always returns with the text so far.
  */
 export function cancel(session?: string): void {
-  if (usingBridge) bridge.cancel(session)
-  else direct.cancel()
+  bridge.cancel(session)
 }
 
 /** The older name for `cancel()`. */
@@ -164,32 +129,22 @@ export function interrupt(): void {
   cancel()
 }
 
-/**
- * Whether the brain is reachable right now.
- *
- * Only meaningful on the bridge, where a live socket is the session. The direct
- * path holds no connection between turns — each one is its own HTTPS request —
- * so there is nothing that can be down until you try it.
- */
+/** Whether the bridge is reachable right now. */
 export function isConnected(): boolean {
-  return usingBridge ? bridge.isConnected() : true
+  return bridge.isConnected()
 }
 
 /**
- * Connection state, for the UI.
- *
- * Worth surfacing because in bridge mode the socket *is* the conversation: all
- * of JARVIS's memory of the exchange lives in the agent session behind it, so a
- * drop wipes the conversation while the transcript on screen still shows it.
- * Never fires on the direct path, which has no connection to lose.
+ * Connection state, for the UI. The socket is the conversation: a drop ends
+ * the reply in progress while the transcript on screen still shows it.
  */
 export function watchConnection(
   fn: (state: bridge.ConnectionState) => void,
 ): void {
-  if (usingBridge) bridge.watchConnection(fn)
+  bridge.watchConnection(fn)
 }
 
 /** Labels for the HUD's SYSTEMS rail. */
 export function connectedLabels(): string[] {
-  return usingBridge ? bridge.bridgeServers() : direct.connectedLabels()
+  return bridge.bridgeServers()
 }

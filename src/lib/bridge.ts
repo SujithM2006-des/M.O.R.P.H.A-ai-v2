@@ -1,8 +1,14 @@
-import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import { bridgeSocketUrl } from './bridgeAuth'
 import { setOfflineVoice } from './tts'
+
+export type AskHandlers = {
+  /** Fires for each chunk of the spoken answer. */
+  onText: (delta: string) => void
+  /** Fires when a tool starts running. */
+  onTool: (name: string) => void
+}
 
 /**
  * Client for the local bridge (see bridge/server.mjs).

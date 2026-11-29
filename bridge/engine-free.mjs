@@ -1,7 +1,7 @@
 /**
- * Prototype of the free engine: the Vercel AI SDK running a free model through
- * OpenRouter, with tools. Not wired into the app yet (the app still runs on
- * the Claude Agent SDK). Try it:
+ * The free engine: the Vercel AI SDK running a free model (the local Ollama
+ * model by default, or OpenRouter, Mistral or Cerebras), with tools. The
+ * bridge sends every question here. Try it:
  *
  *   node bridge/engine-free.mjs "what time is it?"
  *
@@ -15,25 +15,22 @@ import { pcServer, pcToolDefs } from './pc.mjs'
 import { assistantServer, assistantToolDefs } from './assistant.mjs'
 import { chromeServer, chromeToolDefs } from './chrome.mjs'
 import { whatsappServer, whatsappToolDefs } from './whatsapp.mjs'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 
 /**
- * Claude writes a piece of text (a message, a reply, a note) and nothing else:
- * no tools, one turn. Null if Claude cannot answer (not signed in, at its limit).
+ * The free model writes a piece of text (a message, a reply, a note) and
+ * nothing else: no tools, one step. Null if the model cannot answer.
  */
-export async function claudeWrite(instruction) {
-  let text = null
+export async function writeText(instruction) {
   try {
-    for await (const msg of query({
-      prompt: `Write only the text requested, ready to use as it is. No preface, no quotes.\n\n${instruction}`,
-      options: { tools: [], maxTurns: 1 },
-    })) {
-      if (msg.type === 'result' && msg.subtype === 'success') text = String(msg.result ?? '').trim()
-    }
+    const r = await generateText({
+      model: freeModel(),
+      system: 'Write only the text requested, ready to use as it is. No preface, no quotes.',
+      prompt: instruction,
+    })
+    return r.text.trim() || null
   } catch {
-    text = null
+    return null
   }
-  return text || null
 }
 
 /** A free model with tool support on OpenRouter; JARVIS_FREE_MODEL overrides. */
@@ -71,11 +68,11 @@ export function freeModel() {
 export const tools = {
   write_text: tool({
     description:
-      'Have Claude write a piece of text: a message, a reply, an email, a note. Give the full instruction, ' +
+      'Write a piece of text: a message, a reply, an email, a note. Give the full instruction, ' +
       'including the recipient and every fact the text should mention. Use the returned text exactly as it is.',
     inputSchema: z.object({ instruction: z.string() }),
     execute: async ({ instruction }) =>
-      (await claudeWrite(instruction)) ?? 'Claude is not available right now; write the text yourself.',
+      (await writeText(instruction)) ?? 'The writer is not available right now; write the text yourself.',
   }),
   current_time: tool({
     description: 'The current local date and time.',

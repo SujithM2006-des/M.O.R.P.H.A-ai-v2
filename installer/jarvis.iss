@@ -124,7 +124,7 @@ Type: files; Name: "{autodesktop}\J.A.R.V.I.S..lnk"
 ; alone would leave them behind in an updated install.
 Type: files; Name: "{app}\bridge\litellm.mjs"
 Type: files; Name: "{app}\bridge\policy.mjs"
-Type: files; Name: "{app}\src\lib\anthropic.ts"
+Type: files; Name: "{app}\src\lib\an*.ts"
 Type: files; Name: "{app}\scripts\try-ollama.mjs"
 
 [UninstallRun]

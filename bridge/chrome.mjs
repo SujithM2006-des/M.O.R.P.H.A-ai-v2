@@ -1,4 +1,4 @@
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, tool } from './sdk-shim.mjs'
 import { z } from 'zod'
 import { createConnection } from 'node:net'
 import { spawn } from 'node:child_process'

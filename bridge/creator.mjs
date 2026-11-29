@@ -20,7 +20,7 @@
  * on this PC. Outputs: Videos\Jarvis, Pictures\Jarvis, Music\Jarvis.
  */
 
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, tool } from './sdk-shim.mjs'
 import { z } from 'zod'
 import { execFile, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'

@@ -1,4 +1,4 @@
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, tool } from './sdk-shim.mjs'
 import { z } from 'zod'
 import { probeUrl } from './page.mjs'
 

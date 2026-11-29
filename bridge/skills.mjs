@@ -13,7 +13,7 @@
  *   edit_image          resize, crop to an aspect, convert, compress, rotate
  */
 
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, tool } from './sdk-shim.mjs'
 import { z } from 'zod'
 import { execFile, spawn } from 'node:child_process'
 import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'

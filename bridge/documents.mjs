@@ -1,4 +1,4 @@
-import { tool } from '@anthropic-ai/claude-agent-sdk'
+import { tool } from './sdk-shim.mjs'
 import { z } from 'zod'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'

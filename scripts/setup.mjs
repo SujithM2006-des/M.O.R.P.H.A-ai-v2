@@ -39,11 +39,11 @@ try {
   if (models.length) {
     line(tick, `Ollama is running with ${models.length} model${models.length === 1 ? '' : 's'}: ${models.join(', ')}.`);
   } else {
-    line(warn, 'Ollama is running but has no model yet. Run:  ollama pull qwen3:4b-instruct  (with a graphics card)  or  ollama pull qwen3:0.6b  (without)');
+    line(warn, 'Ollama is running but has no model yet. Run:  ollama pull qwen3.5:4b  (with a graphics card)  or  ollama pull qwen3:0.6b  (without)');
   }
 } catch {
   line(info, 'Ollama is not running (JARVIS starts it when needed). If it is not installed: https://ollama.com,');
-  line(info, '  then:  ollama pull qwen3:4b-instruct  (with a graphics card)  or  ollama pull qwen3:0.6b  (without)');
+  line(info, '  then:  ollama pull qwen3.5:4b  (with a graphics card)  or  ollama pull qwen3:0.6b  (without)');
 }
 
 // --- ElevenLabs key (optional) -------------------------------------------

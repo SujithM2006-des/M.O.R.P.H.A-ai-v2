@@ -15,16 +15,18 @@ import { protect, unprotect } from './secrets.mjs'
 export const OLLAMA_URL = process.env.JARVIS_OLLAMA_URL ?? 'http://127.0.0.1:11434'
 
 /**
- * Local models in order of preference: fastest capable one first.
- * With a graphics card, qwen3 4B (the 8B gave no answer within two minutes on a
- * 6 GB laptop card). Without one, the CPU reads the prompt at a few hundred
- * tokens a second: qwen3 0.6B picked the right tool for 10 of 10 automations
- * in about 5 s each, where the 4B gave no answer in 10 minutes and the 1.7B got
- * 6 of 10. JARVIS_OFFLINE_MODEL overrides.
+ * Local models in order of preference: the most reliable one at automation
+ * that runs well on this PC. Measured on 24 automations (right tool AND right
+ * details), November 2026:
+ *   with a graphics card (6 GB): qwen3.5 4B 23/24 in 1.7 s, qwen3 4B 22/24,
+ *     granite4 3B 22/24, llama3.2 3B 21/24 (the 8B gave no answer in two minutes);
+ *   on the processor alone: qwen3 0.6B 21/24 in 6 s, granite4 3B 22/24 but in
+ *     27 s, llama3.2 3B 20/24 in 20 s; the 4B models gave no answer in minutes.
+ * JARVIS_OFFLINE_MODEL overrides.
  */
 const preferred = () => [
   process.env.JARVIS_OFFLINE_MODEL,
-  ...(hasGpu() ? [] : ['qwen3:0.6b', 'qwen3:1.7b']),
+  ...(hasGpu() ? ['qwen3.5:4b'] : ['qwen3:0.6b', 'qwen3:1.7b']),
   'qwen3:4b-instruct',
   'qwen3:4b-instruct-2507-q4_K_M',
   'qwen3:8b',

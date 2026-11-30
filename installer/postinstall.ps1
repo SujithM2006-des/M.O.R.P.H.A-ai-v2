@@ -285,15 +285,16 @@ if ((Want 'Offline') -and $Offline) {
 }
 
 # The AI model M.O.R.P.H.A. thinks with, for every setup type (the app has no
-# other brain): qwen3 4B on a PC with a graphics card (NVIDIA, 4 GB or more),
-# qwen3 0.6B without one. On the processor alone the 4B gave no answer in 10
-# minutes; the 0.6B picked the right tool for 10 of 10 automations, about 5 s
-# each. bridge\brain.mjs makes the same choice.
+# other brain): the most reliable at automation that runs well on this PC.
+# On 24 automations: with a graphics card (NVIDIA, 4 GB or more) qwen3.5 4B got
+# 23/24 in 1.7 s (it also sees images, for the camera); on the processor alone
+# qwen3 0.6B got 21/24 in 6 s, where the 3B-4B models took 20 s to minutes.
+# bridge\brain.mjs makes the same choice.
 $gpuMb = 0
 try { $gpuMb = (& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum } catch {}
 $hasGpu = ($gpuMb -ge 4000)
-$model = if ($hasGpu) { 'qwen3:4b-instruct' } else { 'qwen3:0.6b' }
-$modelSize = if ($hasGpu) { 'about 2.5 GB' } else { 'about 0.5 GB' }
+$model = if ($hasGpu) { 'qwen3.5:4b' } else { 'qwen3:0.6b' }
+$modelSize = if ($hasGpu) { 'about 3.3 GB' } else { 'about 0.5 GB' }
 if (Want 'Brain') {
   Step "The AI model (Ollama and $model, $modelSize)"
   $exe = (Get-Command ollama -ErrorAction SilentlyContinue).Source

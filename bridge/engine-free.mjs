@@ -67,9 +67,9 @@ export function freeModel() {
   // JARVIS_ENGINE=ollama: the local model (no daily limit; slower, weaker at tools).
   if (process.env.JARVIS_ENGINE === 'ollama') {
     const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama' })
-    // The installed model brain.mjs picked (qwen3:4b-instruct with a graphics
+    // The installed model brain.mjs picked (qwen3.5:4b with a graphics
     // card, qwen3:0.6b without: the ones the installer downloads), else that one by name.
-    return local(process.env.JARVIS_OLLAMA_MODEL ?? brainState().model ?? (hasGpu() ? 'qwen3:4b-instruct' : 'qwen3:0.6b'))
+    return local(process.env.JARVIS_OLLAMA_MODEL ?? brainState().model ?? (hasGpu() ? 'qwen3.5:4b' : 'qwen3:0.6b'))
   }
   const key = readKeys().openrouter?.key
   if (!key) throw new Error('No OpenRouter key saved: sign in to OpenRouter in Customize first.')
@@ -113,7 +113,7 @@ export const tools = {
  * model in Ollama, if one is installed, and the description is what the model
  * gets. Without one, the tool says so, so the model does not make up what it saw.
  */
-const VISION_NAME = /(vl\b|vl:|-vl|vision|llava|gemma3:(4b|12b|27b)|minicpm-v|moondream|bakllava)/i
+const VISION_NAME = /(vl\b|vl:|-vl|vision|llava|gemma3:(4b|12b|27b)|qwen3.5|gemma4|minicpm-v|moondream|bakllava)/i
 
 function visionModel() {
   if (process.env.JARVIS_VISION_MODEL) return process.env.JARVIS_VISION_MODEL
@@ -190,7 +190,12 @@ function leanSchema(js) {
   const out = {}
   for (const [k, v] of Object.entries(js)) {
     if (k === '$schema') continue
-    out[k] = k === 'description' ? shorten(v, 90) : leanSchema(v)
+    if (k === 'description' && typeof v === 'string') out[k] = shorten(v, 90)
+    // Inside `properties` the keys are input names (one may be called
+    // "description"), each with its own schema.
+    else if ((k === 'properties' || k === '$defs' || k === 'definitions') && v && typeof v === 'object' && !Array.isArray(v)) {
+      out[k] = Object.fromEntries(Object.entries(v).map(([name, schema]) => [name, leanSchema(schema)]))
+    } else out[k] = leanSchema(v)
   }
   return out
 }
@@ -407,15 +412,20 @@ export function requestFor(question, ctx = NO_WINDOW) {
     options: {
       model: freeModel(),
       tools: picked.tools,
-      stopWhen: stepCountIs(4),
+      // Up to 10 tool steps: the model is local, so a step costs only time.
+      // Enough for real multi-step jobs (find the contact, write, send); the
+      // cap stops a model that loops.
+      stopWhen: stepCountIs(Number(process.env.JARVIS_MAX_STEPS) || 10),
       system: SYSTEM,
       prompt: promptFor(question, picked.names),
       providerOptions: NO_THINKING,
-      // The local model writes about 10 words a second on a CPU: a long answer
-      // was minutes. Spoken answers are short anyway.
+      // A cap per step, so a rambling answer cannot run for minutes on a CPU.
+      // Not lower: a step that writes content (a table on screen, a document)
+      // needs room, and 400 cut the screen table off half-way. The answer
+      // itself stays short: the instructions ask for that.
       // Temperature 0: the small model takes its most likely tool every time,
       // instead of now and then none.
-      ...(leanTools() ? { maxOutputTokens: 400, temperature: 0 } : {}),
+      ...(leanTools() ? { maxOutputTokens: hasGpu() ? 2048 : 1024, temperature: 0 } : {}),
     },
   }
 }

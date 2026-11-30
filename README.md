@@ -65,9 +65,9 @@ no subscription and no daily limit, and it keeps working without the internet.
 
 - **Windows 10 or 11**
 - **Ollama and a local model** — the setup file installs both, picking the model
-  for your PC: `qwen3:4b-instruct` (about 2.5 GB) with an NVIDIA graphics card of
-  4 GB or more, `qwen3:0.6b` (about 0.5 GB, fast on the processor alone) without
-  one. No account needed, and no graphics card needed. 8 GB of RAM or more is best.
+  for your PC: `qwen3.5:4b` (about 3.3 GB; it also sees through the camera) with
+  an NVIDIA graphics card of 4 GB or more, `qwen3:0.6b` (about 0.5 GB, fast on the
+  processor alone) without one. No account needed, and no graphics card needed. 8 GB of RAM or more is best.
 - **Node.js 20+** — <https://nodejs.org>. The setup file installs it for you if it is
   missing; you only need it yourself when running from source.
 - **Google Chrome**

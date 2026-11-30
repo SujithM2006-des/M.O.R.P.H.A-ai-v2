@@ -1,6 +1,33 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickGroups } from '../bridge/engine-free.mjs'
+import { pickGroups, toolsFor } from '../bridge/engine-free.mjs'
+
+test("every tool's schema, as sent to the local model, is valid: each input has an object schema", () => {
+  // One question per group, so every group's tools are built and checked.
+  const questions = ['whatsapp message', 'open the browser tab', 'open a file', 'make a reel', 'search the web',
+    'convert currency', 'news', 'show on screen', 'change the theme', 'change your voice', 'instagram link', 'look at the camera', 'remind me']
+  const bad = []
+  const walk = (js, where) => {
+    if (!js || typeof js !== 'object') return
+    if (js.properties) {
+      for (const [name, schema] of Object.entries(js.properties)) {
+        if (!schema || typeof schema !== 'object' || Array.isArray(schema)) bad.push(`${where}.${name}`)
+        else walk(schema, `${where}.${name}`)
+      }
+    }
+    if (js.items) walk(js.items, `${where}[]`)
+    for (const k of ['anyOf', 'oneOf', 'allOf']) for (const s of js[k] ?? []) walk(s, where)
+  }
+  let n = 0
+  for (const q of questions) {
+    for (const [name, t] of Object.entries(toolsFor(q).tools)) {
+      const js = t.inputSchema?.jsonSchema
+      if (js) { n++; walk(js, name) }
+    }
+  }
+  assert.ok(n > 50, `checked ${n} schemas`)
+  assert.deepEqual(bad, [])
+})
 import { currencyCode } from '../bridge/extras.mjs'
 
 test('currency names a small model may send become codes', () => {

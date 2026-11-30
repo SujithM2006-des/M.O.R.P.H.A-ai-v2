@@ -48,6 +48,13 @@ const KEY_CHECKS = {
 const keyJobs = { running: false, jobs: {} }
 /** Free-engine replies in progress, by session: each can be stopped (the window's Stop). */
 const freeRuns = new Map()
+/**
+ * Each session's last few exchanges, sent to the model with the next question,
+ * so a follow-up works: "edit the video you just made", "send it to Amma".
+ * In memory only; ending the session clears it.
+ */
+const talk = new Map()
+const TALK_KEEP = 4
 
 /** ChatGPT's sign-in in JARVIS's window, as last checked (null: not known yet). */
 // The last answer is kept on disk: with JARVIS's Chrome window closed it cannot
@@ -2437,7 +2444,15 @@ wss.on('connection', (socket) => {
       }
       if (msg.type === 'text' && msg.delta) exchange.reply += msg.delta
       if (msg.type === 'tool' && msg.name) exchange.tools.push(toolLabel(msg.name))
-      if (msg.type === 'done') recordExchange({ user: exchange.user, reply: msg.text || exchange.reply, tools: exchange.tools })
+      if (msg.type === 'done') {
+        recordExchange({ user: exchange.user, reply: msg.text || exchange.reply, tools: exchange.tools })
+        const said = String(msg.text || exchange.reply).trim()
+        if (said) {
+          const past = talk.get(sid) ?? []
+          past.push({ user: exchange.user, reply: exchange.tools.length ? `${said}\n(tools used: ${exchange.tools.join(', ')})` : said })
+          talk.set(sid, past.slice(-TALK_KEEP))
+        }
+      }
       send({ ...msg, ask: id, session: sid })
     }
     try {
@@ -2499,7 +2514,7 @@ wss.on('connection', (socket) => {
       })
       const iso = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
       IN_FLIGHT.set(run, Date.now())
-      await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal, windowCtx)
+      await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal, windowCtx, [...(talk.get(sid) ?? [])])
     } catch (err) {
       console.log(`[jarvis] free engine (${sid}): ${err.message}`)
     } finally {
@@ -2544,6 +2559,7 @@ wss.on('connection', (socket) => {
     // A session closed in the window: its reply, if any, stops.
     if (msg.type === 'end-session') {
       freeRuns.get(sessionOf(msg))?.abort()
+      talk.delete(sessionOf(msg))
     }
 
     // The window finished the offline greeting: the listener may listen now.

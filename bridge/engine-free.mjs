@@ -364,8 +364,9 @@ const HINTS = {
  */
 const SYSTEM =
   'You are Morpha, a personal assistant. Carry out the automation with your tools. ' +
-  'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is. ' +
-  'In your answer, include that text in full, word for word, then any other result the user asked for. ' +
+  'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is; ' +
+  'if you did, put that text in your answer word for word. ' +
+  'Earlier messages are what was said before in this conversation: use them for "it", "that", "the video you just made". ' +
   'Answer briefly. Never repeat a long tool result (a list of files, search results, a page): ' +
   'give its gist in one or two sentences, such as how many items and the few that matter.'
 
@@ -404,9 +405,25 @@ export function isLimit(err) {
  * A usage limit is not an error: it returns { limited: true } with a sentence
  * the app can show, so the caller can move to another model.
  */
-/** What is sent to the model for one question (the same for ask and askStreaming). */
-export function requestFor(question, ctx = NO_WINDOW) {
-  const picked = toolsFor(question, ctx)
+/**
+ * What is sent to the model for one question (the same for ask and askStreaming).
+ * `history`: the session's last exchanges ({ user, reply }), so a follow-up
+ * ("edit the video you just made", "send it to Amma") knows what "it" is. The
+ * tools are picked from this question's words first, then the last one's, so
+ * "now edit it" still gets the creator tools.
+ */
+export function requestFor(question, ctx = NO_WINDOW, history = []) {
+  const recent = history.slice(-4)
+  const lastAsked = recent.at(-1)?.user
+  const picked = toolsFor(lastAsked ? `${question}\n${lastAsked}` : question, ctx)
+  const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s))
+  const messages = [
+    ...recent.flatMap((x) => [
+      { role: 'user', content: clip(x.user, 500) },
+      { role: 'assistant', content: clip(x.reply, 700) },
+    ]),
+    { role: 'user', content: promptFor(question, picked.names) },
+  ]
   return {
     names: picked.names,
     options: {
@@ -417,7 +434,7 @@ export function requestFor(question, ctx = NO_WINDOW) {
       // cap stops a model that loops.
       stopWhen: stepCountIs(Number(process.env.JARVIS_MAX_STEPS) || 10),
       system: SYSTEM,
-      prompt: promptFor(question, picked.names),
+      messages,
       providerOptions: NO_THINKING,
       // A cap per step, so a rambling answer cannot run for minutes on a CPU.
       // Not lower: a step that writes content (a table on screen, a document)
@@ -430,9 +447,9 @@ export function requestFor(question, ctx = NO_WINDOW) {
   }
 }
 
-export async function ask(question, ctx = NO_WINDOW) {
+export async function ask(question, ctx = NO_WINDOW, history = []) {
   try {
-    const r = await generateText(requestFor(question, ctx).options)
+    const r = await generateText(requestFor(question, ctx, history).options)
     return { limited: false, text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
   } catch (err) {
     if (isLimit(err)) {
@@ -447,9 +464,9 @@ export async function ask(question, ctx = NO_WINDOW) {
  * as the words come, { type:'tool', name } for each tool used, and { type:'done', text }
  * at the end.
  */
-export async function askStreaming(question, send, signal, ctx = NO_WINDOW) {
+export async function askStreaming(question, send, signal, ctx = NO_WINDOW, history = []) {
   try {
-    const req = requestFor(question, ctx)
+    const req = requestFor(question, ctx, history)
     console.log(`[jarvis] tools for this question: ${req.names.join(', ')}`)
     const r = streamText({ ...req.options, abortSignal: signal })
     let text = ''

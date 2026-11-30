@@ -51,6 +51,12 @@ test('a question gets the always-on tools plus the groups its words point to', (
   assert.deepEqual(pickGroups('make a reel about breakfast', groups), ['assistant', 'creator'])
   assert.deepEqual(pickGroups('convert 50 dollars to rupees', groups), ['assistant', 'extras'])
   assert.deepEqual(pickGroups('change the theme to red', groups), ['assistant', 'ui'])
+  // Making a website is the creator's job, even with words in between; the
+  // browser tools may come too, after it.
+  assert.equal(pickGroups('create a simple one-page website for a coffee shop', groups)[1], 'creator')
+  assert.equal(pickGroups('build me a portfolio website', groups)[1], 'creator')
+  const visit = pickGroups('open the amazon website', groups)
+  assert.ok(visit.includes('chrome') && !visit.includes('creator'), visit.join(','))
 })
 
 test('the local-time line the bridge adds does not pick tools', () => {

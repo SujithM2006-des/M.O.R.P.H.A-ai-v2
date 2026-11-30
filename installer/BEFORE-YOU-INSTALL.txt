@@ -6,7 +6,9 @@ What you need
   - Windows 10 or 11 (64-bit)
   - An internet connection during setup
   - A microphone and speakers (for talking to M.O.R.P.H.A.)
-  - Free disk space: about 3 GB (Standard), about 9 GB (Full, with offline mode)
+  - Free disk space: about 4-7 GB (Standard), about 5 GB more for Full
+  - No graphics card needed. With an NVIDIA card of 4 GB or more, M.O.R.P.H.A.
+    uses a bigger, more reliable AI model on it.
 
 What the setup installs for you (if they are not there already)
 ---------------------------------------------------------------
@@ -16,10 +18,11 @@ for each of them.
   - Python 3.11       voice, documents and the free AI accounts
   - Google Chrome     the M.O.R.P.H.A. window
   - ffmpeg            video and picture editing
-  - Ollama            offline answers (Full / offline mode only)
+  - Ollama            runs the AI model M.O.R.P.H.A. thinks with, on this PC
 
-Then it downloads M.O.R.P.H.A.'s packages and, depending on what you choose,
-the speech models. The setup window shows each step as it goes; it takes
+Then it downloads M.O.R.P.H.A.'s packages, the AI model picked for your PC
+(qwen3.5 4B, about 3.3 GB, with a graphics card; qwen3 0.6B, about 0.5 GB,
+without one) and, depending on what you choose, the speech models. The setup window shows each step as it goes; it takes
 about 15-30 minutes (Standard) and longer for Full (about 5 GB more),
 depending on the internet. One step - the Python packages - stays on the
 same message for several minutes: that is normal, please wait.
@@ -37,7 +40,8 @@ After setup
 -----------
   - M.O.R.P.H.A. opens and asks your name and how you want it to sound.
   - It thinks with a free model on this PC (installed by the setup file):
-    no account, no subscription and no daily limit.
+    no account, no subscription and no daily limit. Plain commands (open an
+    app, volume, the time, reminders) are answered at once, without the model.
   - Say "health check" at any time: it tells you what is missing and how to
     fix it.
 

@@ -1402,18 +1402,20 @@ function BrainPick() {
     m.addEventListener('change', f)
     return () => m.removeEventListener('change', f)
   }, [])
-  // The chat models signed in through Puter (Claude, ChatGPT …), listed under
-  // the bridge's own. Puter's library is loaded only once one was ever signed in.
-  const [chatOn, setChatOn] = useState<FamilyId[]>([])
+  // Every chat model (Claude, ChatGPT …), listed under the bridge's own: the
+  // ones signed in through Puter as they are, the others marked "sign in"
+  // (picking one opens the chat view, whose header has the Sign in button).
+  const [chatOn, setChatOn] = useState<FamilyId[]>(CHAT_FAMILIES.map((f) => f.id))
+  const [signedIn, setSignedIn] = useState(false)
   const [chatSel, setChatSel] = useState(chatPick)
   useEffect(() => {
     let alive = true
     const look = () => {
       setChatSel(chatPick())
-      if (localStorage.getItem('morpha.puterUsed') !== '1') return setChatOn([])
       void Promise.all([puterAccount(), puterModels().catch(() => null)]).then(([a, have]) => {
         if (!alive) return
-        setChatOn(a.signedIn ? CHAT_FAMILIES.filter((f) => isFamilyOn(f.id) && (!have || have[f.id])).map((f) => f.id) : [])
+        setSignedIn(a.signedIn)
+        setChatOn(CHAT_FAMILIES.filter((f) => isFamilyOn(f.id) && (!have || have[f.id])).map((f) => f.id))
       })
     }
     look()
@@ -1461,6 +1463,7 @@ function BrainPick() {
             {chatOn.map((id) => (
               <option key={id} value={`chat:${id}`}>
                 {CHAT_FAMILIES.find((f) => f.id === id)?.label ?? id}
+                {signedIn || narrow ? '' : ' · sign in'}
               </option>
             ))}
           </optgroup>

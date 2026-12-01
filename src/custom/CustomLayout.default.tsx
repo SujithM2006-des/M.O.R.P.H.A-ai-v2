@@ -1402,11 +1402,50 @@ function BrainPick() {
     m.addEventListener('change', f)
     return () => m.removeEventListener('change', f)
   }, [])
+  // The chat models signed in through Puter (Claude, ChatGPT …), listed under
+  // the bridge's own. Puter's library is loaded only once one was ever signed in.
+  const [chatOn, setChatOn] = useState<FamilyId[]>([])
+  const [chatSel, setChatSel] = useState(chatPick)
+  useEffect(() => {
+    let alive = true
+    const look = () => {
+      setChatSel(chatPick())
+      if (localStorage.getItem('morpha.puterUsed') !== '1') return setChatOn([])
+      void Promise.all([puterAccount(), puterModels().catch(() => null)]).then(([a, have]) => {
+        if (!alive) return
+        setChatOn(a.signedIn ? CHAT_FAMILIES.filter((f) => isFamilyOn(f.id) && (!have || have[f.id])).map((f) => f.id) : [])
+      })
+    }
+    look()
+    const off = onChatPick(look)
+    const id = window.setInterval(look, 60_000)
+    return () => {
+      alive = false
+      off()
+      window.clearInterval(id)
+    }
+  }, [])
   if (!b) return null
   const fellBack = b.choice !== 'auto' && b.active && b.active !== b.choice
+  const value = chatSel !== 'morpha' && chatOn.includes(chatSel) ? `chat:${chatSel}` : b.choice
   return (
     <label className={`vg-brain ${fellBack ? 'vg-brain-fb' : ''}`} title={`Answering now: ${b.activeLabel}`}>
-      <select value={b.choice} onChange={(e) => void setBrain(e.target.value)} aria-label="AI model">
+      <select
+        value={value}
+        onChange={(e) => {
+          const v = e.target.value
+          if (v.startsWith('chat:')) {
+            // A chat model answers in the chat view: it goes on, so typed
+            // requests are answered there by the model picked.
+            setChatPick(v.slice(5) as FamilyId)
+            setChat(true)
+          } else {
+            setChatPick('morpha')
+            void setBrain(v)
+          }
+        }}
+        aria-label="AI model"
+      >
         <option value="auto">{narrow ? 'Auto' : `Auto · ${b.activeLabel}`}</option>
         {b.options.map((o) => (
           <option key={o.id} value={o.id} disabled={Boolean(o.unavailable) && o.unavailable !== 'starting'}>
@@ -1417,6 +1456,15 @@ function BrainPick() {
             {fellBack && o.id === b.choice && !narrow ? ` → ${b.activeLabel}` : ''}
           </option>
         ))}
+        {chatOn.length > 0 && (
+          <optgroup label="Chat models">
+            {chatOn.map((id) => (
+              <option key={id} value={`chat:${id}`}>
+                {CHAT_FAMILIES.find((f) => f.id === id)?.label ?? id}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
     </label>
   )

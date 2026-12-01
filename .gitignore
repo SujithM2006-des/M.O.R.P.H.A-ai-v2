@@ -42,3 +42,5 @@ __pycache__/
 src/custom/CustomLayout.tsx
 src/custom/custom-layout.css
 src/custom/user-theme.css
+# An old default kept when ensure-custom.mjs upgrades it.
+src/custom/*.bak

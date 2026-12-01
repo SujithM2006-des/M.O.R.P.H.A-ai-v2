@@ -125,7 +125,11 @@ export async function account(): Promise<Account> {
 export async function signIn(): Promise<Account> {
   const puter = await load()
   await puter.auth.signIn()
-  return account()
+  // From now on the model menus load Puter at start, to list the chat models.
+  localStorage.setItem('morpha.puterUsed', '1')
+  const a = await account()
+  pickSubs.forEach((f) => f())
+  return a
 }
 
 export async function signOut(): Promise<void> {

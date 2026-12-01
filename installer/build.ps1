@@ -25,6 +25,10 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'app'), $Out | Out-Null
 
 # --- the app: tracked files only ---------------------------------------------
+# Every default look file ever shipped, so an install still on an old one is
+# upgraded (scripts/ensure-custom.mjs). Commit the result with the release.
+& node (Join-Path $repo 'scripts\hash-defaults.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'scripts\hash-defaults.mjs failed' }
 $files = @(git -C $repo ls-files) + @(git -C $repo ls-files --others --exclude-standard -- installer) | Sort-Object -Unique
 # Not for users: the developer's tool settings, the test suite, the bug log.
 $skip = '^(\.github/|test/|\.oxlintrc\.json$|BUG-REPORT\.md$|installer/build\.ps1$)'

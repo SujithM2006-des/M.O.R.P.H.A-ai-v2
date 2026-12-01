@@ -788,7 +788,7 @@ function ChatModelPick() {
       window.clearInterval(id)
     }
   }, [pick])
-  const tier = pick === 'morpha' ? 'Local · tools' : !acct?.signedIn ? '' : acct.spent ? 'Allowance used' : acct.premium ? 'Premium' : 'Free'
+  const tier = pick === 'morpha' ? 'Local · tools' : !acct?.signedIn ? '' : acct.spent ? 'Allowance used' : acct.premium ? 'Puter Premium' : 'Puter Free'
   return (
     <span className="vg-chatpick">
       <label className="vg-brain" title="The model that answers in this chat. Automations always run on the local model.">
@@ -802,7 +802,7 @@ function ChatModelPick() {
           ))}
         </select>
       </label>
-      {tier && <span className={`vg-tier vg-tier-${tier === 'Premium' ? 'pro' : tier === 'Free' ? 'free' : 'other'}`}>{tier}</span>}
+      {tier && <span className={`vg-tier vg-tier-${/Premium/.test(tier) ? 'pro' : /Free/.test(tier) ? 'free' : 'other'}`}>{tier}</span>}
       {pick !== 'morpha' && acct && !acct.signedIn && (
         <button
           type="button"
@@ -1190,7 +1190,10 @@ function ModelUsage({ i }: { i: number }) {
       window.clearInterval(id)
     }
   }, [])
-  const puterTier = !puter?.signedIn ? 'Not signed in' : puter.spent ? 'Allowance used' : puter.premium ? 'Premium' : 'Free'
+  // The Puter account's plan, said as such: a Claude Pro or ChatGPT Plus
+  // subscription is not this plan (it does not reach apps), and "Free" alone
+  // read as if MORPHA had got that wrong.
+  const puterTier = !puter?.signedIn ? 'Not signed in' : puter.spent ? 'Allowance used' : puter.premium ? 'Puter Premium' : 'Puter Free'
   const chatIds = CHAT_FAMILIES.map((f) => f.id).filter((f) => lines[`chat:${f}`] || (puter?.signedIn && isFamilyOn(f)) || f === pick)
   const chatLabel = (f: string) => CHAT_FAMILIES.find((x) => x.id === f)?.label ?? f
   /** The plan each of the bridge's models is on, shown as a tag. */
@@ -1202,7 +1205,7 @@ function ModelUsage({ i }: { i: number }) {
     if (id === 'gemini') return { text: 'Free key', kind: 'free' }
     return { text: 'Free', kind: 'free' }
   }
-  const tierKind = (t: string) => (t === 'Premium' ? 'pro' : t === 'Free' ? 'free' : 'other')
+  const tierKind = (t: string) => (/Premium/.test(t) ? 'pro' : /Free/.test(t) ? 'free' : 'other')
   const useLine = (l: UsageLine | undefined) =>
     l
       ? `${l.requests} request${l.requests === 1 ? '' : 's'} · ${kmb(l.input + l.cached + l.output)} tokens ${range === 'today' ? 'today' : 'this week'}`

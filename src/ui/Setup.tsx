@@ -158,7 +158,8 @@ function ChatModelAccounts() {
     setAcct(await puterAccount())
     setBusy('')
   }
-  const plan = acct?.signedIn ? (acct.spent ? 'allowance used this month' : acct.premium ? 'Premium' : 'Free') : ''
+  // Puter's plan, named as such (a Claude Pro or ChatGPT Plus subscription is separate and does not reach apps).
+  const plan = acct?.signedIn ? (acct.spent ? 'Puter allowance used this month' : acct.premium ? 'Puter Premium' : 'Puter Free') : ''
   const families = CHAT_FAMILIES.filter((f) => !have || have[f.id])
 
   return (

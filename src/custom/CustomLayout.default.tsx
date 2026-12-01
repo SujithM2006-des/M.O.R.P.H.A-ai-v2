@@ -22,6 +22,7 @@ import {
   useHealth,
   type JarvisPhase,
   type LimitMeter,
+  type UsageLine,
   type StockPart,
   assistantTitle,
   openSetup,
@@ -57,9 +58,11 @@ import {
   models as puterModels,
   onChatPick,
   setChatPick,
+  plan as puterPlan,
   signIn as puterSignIn,
   type Account as PuterAccount,
   type FamilyId,
+  type Plan as PuterPlan,
 } from '../lib/puter'
 import './custom-layout.css'
 
@@ -1165,14 +1168,50 @@ function ModelUsage({ i }: { i: number }) {
     }
   }
   const lines = u ? u[range] : {}
-  const ids = u ? u.brains.options.map((o) => o.id).filter((id) => u.limits?.[id] || lines[id]) : []
+  // Every model, connected or not: the bridge's (Local first: automations run
+  // there), then the chat models through Puter.
+  const ids = u ? ['local', ...u.brains.options.map((o) => o.id).filter((id) => id !== 'local')] : []
+  const [puter, setPuter] = useState<PuterPlan | null>(null)
+  const [pick, setPick] = useState(chatPick)
+  useEffect(() => {
+    let alive = true
+    const look = () => {
+      setPick(chatPick())
+      void puterPlan()
+        .then((p) => alive && setPuter(p))
+        .catch(() => undefined)
+    }
+    look()
+    const off = onChatPick(look)
+    const id = window.setInterval(look, 60_000)
+    return () => {
+      alive = false
+      off()
+      window.clearInterval(id)
+    }
+  }, [])
+  const puterTier = !puter?.signedIn ? 'Not signed in' : puter.spent ? 'Allowance used' : puter.premium ? 'Premium' : 'Free'
+  const chatIds = CHAT_FAMILIES.map((f) => f.id).filter((f) => lines[`chat:${f}`] || (puter?.signedIn && isFamilyOn(f)) || f === pick)
+  const chatLabel = (f: string) => CHAT_FAMILIES.find((x) => x.id === f)?.label ?? f
+  /** The plan each of the bridge's models is on, shown as a tag. */
+  const planOf = (id: string) => {
+    const why = u?.brains.options.find((o) => o.id === id)?.unavailable
+    if (id === 'local') return { text: 'This PC · no limit', kind: 'free' }
+    if (why === 'not connected' || why === 'not installed') return { text: 'Not connected', kind: 'other' }
+    if (id === 'openrouter') return { text: u?.limits?.[id]?.note ?? 'Free tier', kind: 'free' }
+    if (id === 'gemini') return { text: 'Free key', kind: 'free' }
+    return { text: 'Free', kind: 'free' }
+  }
+  const tierKind = (t: string) => (t === 'Premium' ? 'pro' : t === 'Free' ? 'free' : 'other')
+  const useLine = (l: UsageLine | undefined) =>
+    l
+      ? `${l.requests} request${l.requests === 1 ? '' : 's'} · ${kmb(l.input + l.cached + l.output)} tokens ${range === 'today' ? 'today' : 'this week'}`
+      : `Not used ${range === 'today' ? 'today' : 'this week'}`
   const sum = Object.values(lines).reduce(
     (a, l) => ({ requests: a.requests + l.requests, tokens: a.tokens + l.input + l.cached + l.output, cost: a.cost + l.cost }),
     { requests: 0, tokens: 0, cost: 0 },
   )
   const fullest = (id: string) => (u?.limits?.[id]?.meters ?? []).reduce<LimitMeter | null>((a, m) => (!a || m.pct > a.pct ? m : a), null)
-  const active = u?.brains.active ?? null
-  const activeMeter = active ? fullest(active) : null
   return (
     <Panel
       title="Model Usage"
@@ -1195,14 +1234,10 @@ function ModelUsage({ i }: { i: number }) {
         <>
           <div className="vg-use-summary">
             <span>
-              {active ? (
-                <>
-                  Using <b>{u.labels[active] ?? u.brains.activeLabel}</b>
-                  {activeMeter ? ` · ${activeMeter.pct}% of ${activeMeter.label.toLowerCase()} used` : ''}
-                </>
-              ) : (
-                'No AI available right now'
-              )}
+              Automations: <b>Local</b>
+              {' · '}
+              Chat: <b>{pick === 'morpha' ? 'Local' : chatLabel(pick)}</b>
+              {pick !== 'morpha' && ` (${puterTier}${puter?.pct != null ? `, ${puter.pct}% of this month's allowance used` : ''})`}
             </span>
             <button type="button" className="vg-use-more" aria-expanded={details} onClick={() => setDetails(!details)}>
               {details ? 'Less' : 'Details'}
@@ -1214,14 +1249,17 @@ function ModelUsage({ i }: { i: number }) {
               const l = lines[id]
               const opt = u.brains.options.find((o) => o.id === id)
               const resting = opt?.unavailable === 'resting'
+              const p = planOf(id)
               return (
-                <li key={id} className={id === u.brains.active ? 'vg-use-active' : ''}>
+                <li key={id} className={id === 'local' ? 'vg-use-active' : ''}>
                   <div className="vg-use-row">
                     <span className="vg-use-name">{u.labels[id] ?? id}</span>
-                    {id === u.brains.active && <em className="vg-use-tag">now</em>}
+                    {id === 'local' && <em className="vg-use-tag">automations</em>}
+                    {id === 'local' && pick === 'morpha' && <em className="vg-use-tag">chat</em>}
                     {resting && <em className="vg-use-tag vg-use-rest">resting</em>}
-                    {lim?.note && <span className="vg-use-note">{lim.note}</span>}
+                    <span className={`vg-tier vg-tier-${p.kind}`}>{p.text}</span>
                   </div>
+                  {details && lim?.note && lim.note !== p.text && <div className="vg-use-detail">{lim.note}</div>}
                   {(details ? lim?.meters ?? [] : [fullest(id)].filter((m): m is LimitMeter => Boolean(m))).map((m) => {
                     const when = resets(m.resetsAt)
                     return (
@@ -1237,14 +1275,39 @@ function ModelUsage({ i }: { i: number }) {
                       </div>
                     )
                   })}
-                  {details && (
                   <div className="vg-use-detail">
-                    {l
-                      ? `${l.requests} request${l.requests === 1 ? '' : 's'} · ${kmb(l.input + l.cached + l.output)} tokens ${range === 'today' ? 'today' : 'this week'}`
-                      : `Not used ${range === 'today' ? 'today' : 'this week'}`}
+                    {useLine(l)}
                     {l && l.limits > 0 && ` · ${l.limits} limit hit${l.limits > 1 ? 's' : ''}`}
                   </div>
+                </li>
+              )
+            })}
+            {/* The chat models (Claude, ChatGPT …): one Puter account, so one plan
+                and one monthly allowance shared by all of them. */}
+            {chatIds.map((f) => {
+              const l = lines[`chat:${f}`]
+              const on = Boolean(puter?.signedIn) && isFamilyOn(f as FamilyId)
+              const tier = on ? puterTier : puter?.signedIn ? 'Disconnected' : 'Not signed in'
+              const pct = puter?.pct
+              return (
+                <li key={`chat-${f}`} className={f === pick ? 'vg-use-active' : ''}>
+                  <div className="vg-use-row">
+                    <span className="vg-use-name">{chatLabel(f)}</span>
+                    {f === pick && <em className="vg-use-tag">chat</em>}
+                    <span className={`vg-tier vg-tier-${tierKind(tier)}`}>{tier}</span>
+                  </div>
+                  {on && pct != null && (
+                    <div className={`vg-use-meter ${pct >= 90 ? 'vg-hot' : pct >= 70 ? 'vg-warm' : ''}`}>
+                      <div className="vg-use-mrow">
+                        <span>Puter allowance this month</span>
+                        <b>{pct}%</b>
+                      </div>
+                      <div className="vg-use-bar">
+                        <span style={{ width: `${Math.max(pct, pct > 0 ? 1.5 : 0)}%` }} />
+                      </div>
+                    </div>
                   )}
+                  <div className="vg-use-detail">{useLine(l)}</div>
                 </li>
               )
             })}

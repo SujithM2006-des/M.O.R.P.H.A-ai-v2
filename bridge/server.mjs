@@ -1299,6 +1299,20 @@ const handleRequest = async (req, res) => {
       }),
     )
   }
+  // A chat model's answer in the window (Claude, ChatGPT … through Puter):
+  // its tokens, for the Model Usage panel. Only "chat:<family>" lines.
+  if (req.method === 'POST' && req.url === '/usage') {
+    const body = await readJson(req).catch(() => ({}))
+    const brain = String(body.brain ?? '')
+    const n = (v) => Math.max(0, Math.min(10_000_000, Math.round(Number(v) || 0)))
+    if (!/^chat:[a-z]{2,20}$/.test(brain)) {
+      res.writeHead(400, { ...cors, 'content-type': 'application/json; charset=utf-8' })
+      return res.end(JSON.stringify({ ok: false, error: 'brain must be chat:<family>' }))
+    }
+    recordUsage(brain, { input_tokens: n(body.input), output_tokens: n(body.output) })
+    res.writeHead(200, { ...cors, 'content-type': 'application/json; charset=utf-8' })
+    return res.end(JSON.stringify({ ok: true }))
+  }
   if (req.method === 'GET' && req.url === '/brains') {
     res.writeHead(200, { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     return res.end(JSON.stringify(brainsInfo()))
@@ -2515,7 +2529,15 @@ wss.on('connection', (socket) => {
       })
       const iso = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
       IN_FLIGHT.set(run, Date.now())
-      await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal, windowCtx, [...(talk.get(sid) ?? [])])
+      const done = await askStreaming(`[Local time: ${now} (${iso})]\n${text}`, reply, run.signal, windowCtx, [...(talk.get(sid) ?? [])])
+      // Automations run on the local model: their tokens count under Local.
+      if (done?.usage) {
+        recordUsage('local', {
+          input_tokens: Math.max(0, (done.usage.inputTokens ?? 0) - (done.usage.inputTokenDetails?.cacheReadTokens ?? 0)),
+          output_tokens: done.usage.outputTokens ?? 0,
+          cache_read_input_tokens: done.usage.inputTokenDetails?.cacheReadTokens ?? 0,
+        })
+      }
     } catch (err) {
       console.log(`[jarvis] free engine (${sid}): ${err.message}`)
     } finally {

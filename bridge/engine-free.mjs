@@ -76,7 +76,8 @@ export function freeModel() {
   }
   // JARVIS_ENGINE=ollama: the local model (no daily limit; slower, weaker at tools).
   if (process.env.JARVIS_ENGINE === 'ollama') {
-    const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama' })
+    // includeUsage: a streamed answer reports its tokens (Model Usage, under Local).
+    const local = createOpenAICompatible({ name: 'ollama', baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'ollama', includeUsage: true })
     // The installed model brain.mjs picked (qwen3.5:4b with a graphics
     // card, qwen3:0.6b without: the ones the installer downloads), else that one by name.
     return local(process.env.JARVIS_OLLAMA_MODEL ?? brainState().model ?? (hasGpu() ? 'qwen3.5:4b' : 'qwen3:0.6b'))
@@ -520,7 +521,9 @@ export async function askStreaming(question, send, signal, ctx = NO_WINDOW, hist
       return { limited: false, text: stopped }
     }
     send({ type: 'done', text })
-    return { limited: false, text }
+    // Every step's tokens, for the Model Usage panel (counted under Local).
+    const usage = await Promise.resolve(r.totalUsage).catch(() => null)
+    return { limited: false, text, usage }
   } catch (err) {
     if (signal?.aborted) {
       // Stopped on purpose (the window's Stop button): end the reply cleanly.

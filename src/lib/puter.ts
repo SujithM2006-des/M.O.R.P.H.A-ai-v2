@@ -15,6 +15,8 @@
  * The SDK is loaded the first time it is needed (about 3 MB), not at start.
  */
 import type { Turn } from '../store'
+import { BRIDGE_HTTP_URL } from '../config'
+import { bfetch } from './bridgeAuth'
 
 type Puter = typeof import('@heyputer/puter.js').default
 
@@ -109,6 +111,7 @@ export async function account(): Promise<Account> {
   try {
     const puter = await load()
     if (!puter.auth.isSignedIn()) return { signedIn: false, premium: false, spent: false }
+    localStorage.setItem('morpha.puterUsed', '1')
     const [user, usage] = await Promise.all([puter.auth.getUser(), puter.auth.getMonthlyUsage().catch(() => null)])
     return {
       signedIn: true,
@@ -238,15 +241,20 @@ export async function chat(
   running.set(session, stop)
   const puter = await load()
   let text = ''
+  let used: { inputTokens?: number; outputTokens?: number } | null = null
   try {
     const stream = await puter.ai.chat(messages as never, { model, stream: true, signal: stop.signal })
-    for await (const part of stream as AsyncIterable<{ type?: string; text?: string; message?: string }>) {
+    for await (const part of stream as AsyncIterable<{ type?: string; text?: string; message?: string; usageDetails?: { inputTokens?: number; outputTokens?: number } }>) {
       if (part?.type === 'error') throw new Error(part.message ?? 'the model failed')
+      if (part?.type === 'usage' && part.usageDetails) used = part.usageDetails
       if ((part?.type === 'text' || !part?.type) && part?.text) {
         text += part.text
         onText(part.text)
       }
     }
+    // For the Model Usage panel: Puter's own count, else about 4 characters a token.
+    const chars = messages.reduce((n, m) => n + String(m.content).length, 0)
+    void reportUsage(family, used?.inputTokens ?? Math.ceil(chars / 4), used?.outputTokens ?? Math.ceil(text.length / 4))
     return { text, model }
   } catch (err) {
     if (stop.signal.aborted) return { text, model }
@@ -261,6 +269,38 @@ export async function chat(
     throw new Error(`${label} (${model}) failed: ${why}`)
   } finally {
     if (running.get(session) === stop) running.delete(session)
+  }
+}
+
+/** A chat answer's tokens, counted by the bridge under "chat:<family>" (Model Usage). */
+async function reportUsage(family: FamilyId, input: number, output: number): Promise<void> {
+  await bfetch(`${BRIDGE_HTTP_URL}/usage`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ brain: `chat:${family}`, input, output }),
+  }).catch(() => undefined)
+}
+
+export type Plan = Account & {
+  /** Share of this month's Puter allowance (free, or paid credit) used, 0–100; null if unknown. */
+  pct: number | null
+}
+
+/**
+ * The Puter plan for the Model Usage panel: Free or Premium and how much of
+ * this month's allowance is used. Null when Puter was never signed in (its
+ * library is not loaded just for this).
+ */
+export async function plan(): Promise<Plan | null> {
+  if (localStorage.getItem('morpha.puterUsed') !== '1') return null
+  const a = await account()
+  if (!a.signedIn) return { ...a, pct: null }
+  try {
+    const puter = await load()
+    const { monthUsageAllowance: all, remaining } = (await puter.auth.getMonthlyUsage()).allowanceInfo
+    return { ...a, pct: all > 0 ? Math.max(0, Math.min(100, Math.round(((all - remaining) / all) * 1000) / 10)) : null }
+  } catch {
+    return { ...a, pct: null }
   }
 }
 

@@ -351,6 +351,21 @@ html[data-theme-hue] #root .vg-cal-error { filter: hue-rotate(calc(-1 * var(--th
   cursor: pointer;
 }
 .su-acc-off:hover { opacity: 0.9; }
+.su-acc-off:disabled { opacity: 0.3; cursor: default; }
+/* A chat model's extra actions (read the plan, API key) and the key field. */
+.su-acc-more { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 3px; }
+.su-acc-key { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+.su-acc-key input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 200, 255, 0.3);
+  background: rgba(4, 18, 40, 0.8);
+  color: inherit;
+  font: 12px ui-monospace, monospace;
+}
 .su-acc-wait { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; opacity: 0.85; }
 .su-acc-wait i {
   width: 12px;

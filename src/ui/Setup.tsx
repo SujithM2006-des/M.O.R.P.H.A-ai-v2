@@ -18,8 +18,14 @@ const nameWord = (s: string) => s.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_m, 
 import { ORBS, Orb } from '../custom/orbs'
 import {
   FAMILIES as CHAT_FAMILIES,
+  KEYED_FAMILIES,
   account as puterAccount,
+  describe,
   isFamilyOn,
+  plans as myPlans,
+  saveChatKey,
+  signInForPlan,
+  type Plans,
   modelFor,
   models as puterModels,
   onChatPick,
@@ -114,10 +120,17 @@ function ChatModelAccounts() {
   const [picks, setPicks] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState('')
   const [why, setWhy] = useState('')
+  // Your plans and API keys (the bridge): which key field is open, what is typed.
+  const [p, setP] = useState<Plans | null>(null)
+  const [keyOpen, setKeyOpen] = useState('')
+  const [keyText, setKeyText] = useState('')
   const [, bump] = useState(0)
   useEffect(() => onChatPick(() => bump((x) => x + 1)), [])
   useEffect(() => {
     let alive = true
+    // The plans as last read at once, then read again (a few seconds).
+    void myPlans().then((x) => alive && x && setP(x))
+    void myPlans(true).then((x) => alive && x && setP(x))
     void puterAccount().then((a) => alive && setAcct(a))
     void puterModels()
       .then((m) => alive && setHave(m))
@@ -152,6 +165,36 @@ function ChatModelAccounts() {
       setBusy('')
     }
   }
+  // "Read my plan": signed in already, the plan is read again; not yet, the
+  // site opens in MORPHA's window to sign in, and the plan shows once done.
+  const readPlan = async (id: FamilyId) => {
+    setBusy(`plan-${id}`)
+    setWhy('')
+    const site = id === 'claude' ? 'claude' : id === 'chatgpt' ? 'chatgpt' : null
+    let x = await myPlans(true)
+    if (site && !(x?.plans as Record<string, string | null> | undefined)?.[id]) {
+      if (await signInForPlan(site)) {
+        setWhy(`Sign in to ${id === 'claude' ? 'Claude' : 'ChatGPT'} in the window that opened; your plan shows here once you have.`)
+        for (let i = 0; i < 100; i++) {
+          await new Promise((r) => setTimeout(r, 3000))
+          x = await myPlans()
+          if (x && !x.signIn.site) break
+        }
+        setWhy('')
+      }
+    }
+    if (x) setP(x)
+    if (!(x?.plans as Record<string, string | null> | undefined)?.[id]) setWhy("Couldn't read that plan: make sure you are signed in in MORPHA's window, then try again.")
+    setBusy('')
+  }
+  const saveKey = async (id: FamilyId, key: string | null) => {
+    setBusy(`key-${id}`)
+    await saveChatKey(id, key)
+    setP(await myPlans())
+    setKeyOpen('')
+    setKeyText('')
+    setBusy('')
+  }
   const signOutAll = async () => {
     setBusy('puter')
     await puterSignOut().catch(() => {})
@@ -165,15 +208,49 @@ function ChatModelAccounts() {
   return (
     <>
       {families.map((f) => {
-        const on = Boolean(acct?.signedIn) && isFamilyOn(f.id)
+        const keyed = KEYED_FAMILIES.includes(f.id)
+        const hasKey = Boolean(p?.keys?.[f.id])
+        const on = (Boolean(acct?.signedIn) || hasKey) && isFamilyOn(f.id)
+        const d = describe(f.id, p, acct)
         return (
           <li key={`chat-${f.id}`} className={on ? 'su-acc-on' : ''}>
             <span className="su-acc-name">
               {/* ChatGPT and Gemini also have rows above (pictures, the API key): "(chat)" tells them apart. */}
               <b>{f.id === 'chatgpt' || f.id === 'gemini' ? `${f.label} (chat)` : f.label}</b>
               <small>
-                {on && picks[f.id] ? `Chat · ${plan} · ${picks[f.id]}` : `Chat in the chat view · free, premium with a paid plan`}
+                {on ? `${d.text}${!hasKey && picks[f.id] ? ` · ${picks[f.id]}` : ''}` : `Chat in the chat view · free, premium with a paid plan`}
               </small>
+              {keyed && (
+                <span className="su-acc-more">
+                  <button type="button" className="su-acc-off" disabled={Boolean(busy)} onClick={() => void readPlan(f.id)}>
+                    {busy === `plan-${f.id}` ? 'Reading plan…' : 'Read my plan'}
+                  </button>
+                  {hasKey ? (
+                    <button type="button" className="su-acc-off" disabled={Boolean(busy)} onClick={() => void saveKey(f.id, null)}>
+                      Remove API key
+                    </button>
+                  ) : (
+                    <button type="button" className="su-acc-off" disabled={Boolean(busy)} onClick={() => setKeyOpen(keyOpen === f.id ? '' : f.id)}>
+                      {keyOpen === f.id ? 'Cancel' : 'Add API key (premium)'}
+                    </button>
+                  )}
+                </span>
+              )}
+              {keyOpen === f.id && (
+                <span className="su-acc-key">
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={f.id === 'claude' ? 'sk-ant-… from console.anthropic.com' : f.id === 'chatgpt' ? 'sk-… from platform.openai.com' : 'AIza… from aistudio.google.com'}
+                    value={keyText}
+                    onChange={(e) => setKeyText(e.target.value)}
+                  />
+                  <button type="button" className="su-acc-off" disabled={!keyText.trim() || Boolean(busy)} onClick={() => void saveKey(f.id, keyText.trim())}>
+                    Save
+                  </button>
+                </span>
+              )}
             </span>
             {busy === f.id ? (
               <span className="su-acc-wait">

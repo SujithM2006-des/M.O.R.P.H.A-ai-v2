@@ -182,14 +182,16 @@ export function readKeys() {
     return {}
   }
 }
+/**
+ * Every saved key: the model menu's providers, and the chat-only ones —
+ * Anthropic (Claude) and OpenAI (ChatGPT), used by bridge/chatkeys.mjs.
+ */
+const KEY_IDS = () => [...Object.keys(PROVIDERS).filter((p) => PROVIDERS[p].needs === 'key'), 'anthropic', 'openai']
+
 /** Keys with all but the last four characters hidden, for the setup screen. */
 export function maskedKeys() {
   const k = readKeys()
-  return Object.fromEntries(
-    Object.keys(PROVIDERS)
-      .filter((p) => PROVIDERS[p].needs === 'key')
-      .map((p) => [p, k[p]?.key ? `••••${String(k[p].key).slice(-4)}` : '']),
-  )
+  return Object.fromEntries(KEY_IDS().map((p) => [p, k[p]?.key ? `••••${String(k[p].key).slice(-4)}` : '']))
 }
 /**
  * Save keys from setup: a provider given a new key gets it, given "" keeps
@@ -198,8 +200,8 @@ export function maskedKeys() {
 export function saveKeys(input) {
   const k = readKeys()
   let changed = false
-  for (const p of Object.keys(PROVIDERS)) {
-    if (PROVIDERS[p].needs !== 'key' || !(p in (input ?? {}))) continue
+  for (const p of KEY_IDS()) {
+    if (!(p in (input ?? {}))) continue
     const v = input[p]
     if (v === null) {
       if (k[p]) changed = true

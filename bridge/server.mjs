@@ -36,7 +36,8 @@ import { PROMPT_SOCIAL } from './social.mjs'
 import { recordLimit, recordUsage, usageInfo } from './usage.mjs'
 import { providerLimits } from './limits.mjs'
 import { feedbackPrompt, recordFeedback } from './feedback.mjs'
-import { autoSetupKey, chatgptLogout, chatgptSignIn, chatgptSignedIn } from './geminiweb.mjs'
+import { autoSetupKey, chatgptLogout, chatgptSignIn, chatgptSignedIn, claudeSignIn, readPlans } from './geminiweb.mjs'
+import { CHAT_KEYED, chatModelFor, chatWithKey, hasChatKey } from './chatkeys.mjs'
 
 /** A quick call that only succeeds with a working key. */
 const KEY_CHECKS = {
@@ -69,6 +70,32 @@ let chatgptConnected = (() => {
   }
 })()
 let chatgptChecking = null
+
+/**
+ * Your plans as last read (bridge/geminiweb.mjs, readPlans), kept on disk:
+ * { claude, chatgpt, gemini, at }, each a plan name or null.
+ */
+const PLANS_FILE = join(homedir(), '.jarvis', 'plans.json')
+const loadPlans = () => {
+  try {
+    return JSON.parse(readFileSync(PLANS_FILE, 'utf8'))
+  } catch {
+    return { claude: null, chatgpt: null, gemini: null, at: null }
+  }
+}
+/** A site not read this time (window closed, a page that failed) keeps its last plan. */
+const savePlans = (seen) => {
+  const before = loadPlans()
+  const next = { ...before, at: new Date().toISOString() }
+  for (const k of ['claude', 'chatgpt', 'gemini']) if (seen?.[k]) next[k] = seen[k]
+  try {
+    writeFileSync(PLANS_FILE, JSON.stringify(next))
+  } catch {
+    /* shown again next read */
+  }
+}
+/** A plan sign-in in progress (Claude or ChatGPT in JARVIS's window). */
+let planSignIn = { site: null, state: null }
 const rememberChatgpt = (v) => {
   chatgptConnected = v
   try {
@@ -194,6 +221,7 @@ const KEYED_GETS = new Set([
   '/accounts',
   '/profile',
   '/usage',
+  '/plans',
   '/brains',
   '/checkup',
   '/status',
@@ -1298,6 +1326,71 @@ const handleRequest = async (req, res) => {
         labels: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, p.label])),
       }),
     )
+  }
+  // Your plans (Claude Pro, ChatGPT Plus, Google AI Pro …) as last read in
+  // JARVIS's window, which chat models have an API key, and the model each
+  // key answers with. ?check=1 reads the plans again (a few seconds).
+  if (req.method === 'GET' && req.url.startsWith('/plans')) {
+    if (req.url.includes('check=1')) {
+      const seen = await Promise.race([readPlans({ start: true }), new Promise((r) => setTimeout(() => r(null), 60_000))])
+      if (seen) savePlans(seen)
+    }
+    const families = Object.keys(CHAT_KEYED)
+    const models = Object.fromEntries(await Promise.all(families.map(async (f) => [f, hasChatKey(f) ? await chatModelFor(f).catch(() => null) : null])))
+    res.writeHead(200, { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    return res.end(
+      JSON.stringify({
+        plans: loadPlans(),
+        keys: Object.fromEntries(families.map((f) => [f, hasChatKey(f)])),
+        models,
+        signIn: planSignIn,
+      }),
+    )
+  }
+  // Sign in to Claude or ChatGPT in JARVIS's window, to read the plan. Runs
+  // on; GET /plans shows it ("signIn") and then the plan.
+  if (req.method === 'POST' && req.url === '/plans/signin') {
+    const site = String((await readJson(req).catch(() => ({}))).site ?? '')
+    if (!['claude', 'chatgpt'].includes(site) || planSignIn.site) {
+      res.writeHead(409, { ...cors, 'content-type': 'application/json; charset=utf-8' })
+      return res.end(JSON.stringify({ ok: false, busy: planSignIn.site }))
+    }
+    planSignIn = { site, state: 'waiting' }
+    void (site === 'claude' ? claudeSignIn() : chatgptSignIn())
+      .then(async (ok) => {
+        if (site === 'chatgpt') rememberChatgpt(ok)
+        if (ok) savePlans(await readPlans())
+        planSignIn = { site: null, state: ok ? 'done' : 'failed' }
+      })
+      .catch(() => (planSignIn = { site: null, state: 'failed' }))
+    res.writeHead(202, { ...cors, 'content-type': 'application/json; charset=utf-8' })
+    return res.end(JSON.stringify({ ok: true }))
+  }
+  // Chat with an API key (Claude, ChatGPT, Gemini): the window sends the
+  // conversation, the words stream back as plain text. 409: no key saved
+  // (the window then uses Puter). The key never leaves this process.
+  if (req.method === 'POST' && req.url === '/chat') {
+    const body = await readJson(req).catch(() => ({}))
+    const family = String(body.family ?? '')
+    const messages = (Array.isArray(body.messages) ? body.messages : [])
+      .slice(-40)
+      .map((m) => ({ role: ['system', 'user', 'assistant'].includes(m?.role) ? m.role : 'user', content: String(m?.content ?? '').slice(0, 200_000) }))
+    if (!hasChatKey(family) || !messages.length) {
+      res.writeHead(409, { ...cors, 'content-type': 'application/json; charset=utf-8' })
+      return res.end(JSON.stringify({ ok: false, error: 'no key' }))
+    }
+    const stop = new AbortController()
+    req.on('close', () => stop.abort())
+    const model = await chatModelFor(family)
+    res.writeHead(200, { ...cors, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-chat-model': model ?? '', 'access-control-expose-headers': 'x-chat-model' })
+    try {
+      const done = await chatWithKey(family, messages, (d) => res.write(d), stop.signal)
+      if (done.usage) recordUsage(`chat:${family}`, { input_tokens: done.usage.inputTokens ?? 0, output_tokens: done.usage.outputTokens ?? 0 })
+    } catch (err) {
+      // The status is already sent: the failure goes in the text, marked.
+      if (!stop.signal.aborted) res.write(`\n\u0000ERROR:${String(err.message).slice(0, 300)}`)
+    }
+    return res.end()
   }
   // A chat model's answer in the window (Claude, ChatGPT … through Puter):
   // its tokens, for the Model Usage panel. Only "chat:<family>" lines.

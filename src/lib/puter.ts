@@ -220,6 +220,10 @@ export async function chat(
   session: string,
 ): Promise<{ text: string; model: string }> {
   const label = FAMILIES.find((f) => f.id === family)?.label ?? family
+  // Your own API key first (Claude, ChatGPT, Gemini): the flagship model,
+  // through the bridge. No key saved: on to Puter.
+  const keyed = await chatWithKey(family, question, past, onText, session)
+  if (keyed) return keyed
   const acct = await account()
   if (!acct.signedIn) {
     throw new Error(`To chat with ${label}, sign in to Puter first: the "Sign in" button above the chat (free, no card).`)
@@ -270,6 +274,118 @@ export async function chat(
   } finally {
     if (running.get(session) === stop) running.delete(session)
   }
+}
+
+/**
+ * A chat answered with the user's own API key, by the bridge (bridge/chatkeys.mjs).
+ * Null when the family has no key saved (the caller uses Puter instead).
+ */
+async function chatWithKey(
+  family: FamilyId,
+  question: string,
+  past: Turn[],
+  onText: (delta: string) => void,
+  session: string,
+): Promise<{ text: string; model: string } | null> {
+  if (!KEYED_FAMILIES.includes(family)) return null
+  running.get(session)?.abort()
+  const stop = new AbortController()
+  running.set(session, stop)
+  try {
+    const messages = [
+      { role: 'system', content: SYSTEM },
+      ...past.filter((t) => t.text.trim()).slice(-20).map((t) => ({ role: t.role === 'user' ? 'user' : 'assistant', content: t.text })),
+      { role: 'user', content: question },
+    ]
+    const r = await bfetch(`${BRIDGE_HTTP_URL}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ family, messages }),
+      signal: stop.signal,
+    })
+    if (r.status === 409) return null
+    if (!r.ok || !r.body) throw new Error(`The bridge could not start the chat (HTTP ${r.status}).`)
+    const model = r.headers.get('x-chat-model') ?? ''
+    const reader = r.body.getReader()
+    const dec = new TextDecoder()
+    let text = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const chunk = dec.decode(value, { stream: true })
+      // A failure after the answer began comes marked at the end.
+      const bad = chunk.indexOf('\u0000ERROR:')
+      if (bad >= 0) {
+        if (bad > 0) onText(chunk.slice(0, bad))
+        throw new Error(chunk.slice(bad + 7).trim())
+      }
+      text += chunk
+      onText(chunk)
+    }
+    return { text, model }
+  } catch (err) {
+    if (stop.signal.aborted) return { text: '', model: '' }
+    throw err
+  } finally {
+    if (running.get(session) === stop) running.delete(session)
+  }
+}
+
+/** The families an API key can answer (bridge/chatkeys.mjs, CHAT_KEYED). */
+export const KEYED_FAMILIES: FamilyId[] = ['claude', 'chatgpt', 'gemini']
+/** The key each keyed family uses, as saved by the bridge (POST /keys). */
+export const KEY_ID: Record<string, string> = { claude: 'anthropic', chatgpt: 'openai', gemini: 'gemini' }
+
+/** What the bridge knows: your plans, which families have a key, and each key's model. */
+export type Plans = {
+  plans: { claude: string | null; chatgpt: string | null; gemini: string | null; at: string | null }
+  keys: Record<string, boolean>
+  models: Record<string, string | null>
+  signIn: { site: string | null; state: string | null }
+}
+export async function plans(check = false): Promise<Plans | null> {
+  try {
+    const r = await bfetch(`${BRIDGE_HTTP_URL}/plans${check ? '?check=1' : ''}`, { cache: 'no-store' })
+    return r.ok ? ((await r.json()) as Plans) : null
+  } catch {
+    return null
+  }
+}
+/** Sign in to Claude or ChatGPT in MORPHA's window, so the plan can be read. */
+export async function signInForPlan(site: 'claude' | 'chatgpt'): Promise<boolean> {
+  const r = await bfetch(`${BRIDGE_HTTP_URL}/plans/signin`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ site }),
+  }).catch(() => null)
+  return Boolean(r?.ok)
+}
+/** Save (a string) or remove (null) a family's API key. */
+export async function saveChatKey(family: FamilyId, key: string | null): Promise<boolean> {
+  const r = await bfetch(`${BRIDGE_HTTP_URL}/keys`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ [KEY_ID[family]]: key }),
+  }).catch(() => null)
+  pickSubs.forEach((f) => f())
+  return Boolean(r?.ok)
+}
+
+/**
+ * How a family answers, in words: your plan, then the way —
+ * "Claude Pro · API key (claude-opus-5-5)" or "ChatGPT Plus · via Puter Free".
+ * A plan alone cannot answer in an app; a key or Puter does.
+ */
+export function describe(family: FamilyId, p: Plans | null, puter: Account | null): { text: string; kind: 'pro' | 'free' | 'other' } {
+  const label = FAMILIES.find((f) => f.id === family)?.label ?? family
+  const plan = (p?.plans as Record<string, string | null> | undefined)?.[family] ?? null
+  const mine = plan ? `${family === 'gemini' && /Google/.test(plan) ? plan : `${label} ${plan}`}` : ''
+  if (p?.keys?.[family]) {
+    const m = p.models?.[family]
+    return { text: [mine, `API key${m ? ` (${m})` : ''}`].filter(Boolean).join(' · '), kind: 'pro' }
+  }
+  const via = !puter?.signedIn ? 'Puter: not signed in' : puter.spent ? 'Puter allowance used' : puter.premium ? 'via Puter Premium' : 'via Puter Free'
+  return { text: [mine, via].filter(Boolean).join(' · '), kind: puter?.premium ? 'pro' : puter?.signedIn ? 'free' : 'other' }
 }
 
 /** A chat answer's tokens, counted by the bridge under "chat:<family>" (Model Usage). */

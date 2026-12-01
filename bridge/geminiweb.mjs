@@ -1398,3 +1398,129 @@ export function flowDownloadClips({ project, pick = [], order = 'story', folder 
   busy = run.catch(() => {})
   return run
 }
+
+// ---------------------------------------------------------------------------
+// Your plans: which Claude, ChatGPT and Gemini plan the accounts signed in in
+// JARVIS's window are on (Free, Pro, Plus, Max, Google AI Pro …), shown in
+// Customize, the chat view and Model Usage. Read only — each site's own
+// account information, in a background tab, nothing clicked or sent. A plan
+// cannot be used by an app (the providers allow that only in their own apps):
+// answers come from an API key or Puter, and say which.
+// ---------------------------------------------------------------------------
+
+/** Is Claude signed in, in JARVIS's window? From its session cookie (sessionKey). */
+export async function claudeSignedIn() {
+  if (!(await up())) return null
+  const b = await connect()
+  try {
+    const now = Date.now() / 1000
+    const cookies = await b.contexts()[0].cookies('https://claude.ai')
+    return cookies.some((c) => c.name === 'sessionKey' && c.value && (c.expires <= 0 || c.expires > now))
+  } catch {
+    return null
+  } finally {
+    await b.close().catch(() => {})
+  }
+}
+
+/**
+ * Claude sign-in in JARVIS's window, the same way as ChatGPT's: one tab,
+ * Google's account chooser, the cookie watched until signed in or `timeoutMs`.
+ */
+export function claudeSignIn(timeoutMs = 5 * 60_000) {
+  const run = busy.then(async () => {
+    await ensureChrome({ show: true, url: 'about:blank' })
+    const b = await connect()
+    let stop = () => {}
+    try {
+      const ctx = b.contexts()[0]
+      stop = await forceAccountChooser(ctx)
+      let p = ctx.pages().find((x) => /claude\.ai/.test(x.url()))
+      if (!p) p = ctx.pages().find((x) => x.url() === 'about:blank') ?? (await ctx.newPage())
+      if (!/claude\.ai\/login/.test(p.url())) await p.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' }).catch(() => {})
+      await showPage(p)
+      const until = Date.now() + timeoutMs
+      const now = () => Date.now() / 1000
+      while (Date.now() < until) {
+        const cookies = await ctx.cookies('https://claude.ai').catch(() => [])
+        if (cookies.some((c) => c.name === 'sessionKey' && c.value && (c.expires <= 0 || c.expires > now()))) return true
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+      return false
+    } finally {
+      await stop()
+      await b.close().catch(() => {})
+    }
+  })
+  busy = run.catch(() => {})
+  return run
+}
+
+/** Claude: the organisation's capabilities say the plan (claude_max, claude_pro). */
+function claudePlanOf(orgs) {
+  const caps = new Set((Array.isArray(orgs) ? orgs : []).flatMap((o) => [...(o?.capabilities ?? []), String(o?.rate_limit_tier ?? '')]))
+  const has = (re) => [...caps].some((c) => re.test(String(c)))
+  if (has(/max/i)) return 'Max'
+  if (has(/enterprise/i)) return 'Enterprise'
+  if (has(/raven|team/i)) return 'Team'
+  if (has(/pro/i)) return 'Pro'
+  return caps.size ? 'Free' : null
+}
+
+/** ChatGPT: the session's plan type (plus, pro, team …). */
+function chatgptPlanOf(session) {
+  const raw = String(session?.account?.planType ?? session?.account?.plan_type ?? session?.planType ?? '').toLowerCase()
+  if (!raw) return session?.user ? 'Free' : null
+  return { free: 'Free', plus: 'Plus', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', edu: 'Edu', go: 'Go' }[raw] ?? raw[0].toUpperCase() + raw.slice(1)
+}
+
+/**
+ * The plan each signed-in account is on: { claude, chatgpt, gemini }, each
+ * 'Free' | 'Pro' | 'Plus' | … or null (not signed in, or not found). With
+ * `start`, JARVIS's window is started (minimised) if it is not running;
+ * without, null for every one then.
+ */
+export async function readPlans({ start = false } = {}) {
+  const out = { claude: null, chatgpt: null, gemini: null }
+  if (!(await up())) {
+    if (!start) return out
+    await ensureChrome({ url: 'about:blank' }).catch(() => {})
+    if (!(await up())) return out
+  }
+  const run = busy.then(async () => {
+    const b = await connect()
+    let page
+    try {
+      const ctx = b.contexts()[0]
+      const now = Date.now() / 1000
+      const has = async (site, name) => (await ctx.cookies(site).catch(() => [])).some((c) => name.test(c.name) && c.value && (c.expires <= 0 || c.expires > now))
+      page = await ctx.newPage()
+      // In the background: the user's own window is not brought forward.
+      const json = async (site, url) => {
+        await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+        return page.evaluate(async (u) => {
+          try {
+            const r = await fetch(u, { credentials: 'include' })
+            return r.ok ? await r.json() : null
+          } catch {
+            return null
+          }
+        }, url)
+      }
+      if (await has('https://claude.ai', /^sessionKey$/)) out.claude = claudePlanOf(await json('https://claude.ai/', '/api/organizations'))
+      if (await has('https://chatgpt.com', /^__Secure-next-auth\.session-token/)) out.chatgpt = chatgptPlanOf(await json('https://chatgpt.com/', '/api/auth/session'))
+      if (await has('https://google.com', /^(SID|__Secure-1PSID)$/)) {
+        await page.goto(APP, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
+        await page.waitForTimeout(2500).catch(() => {})
+        const text = await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')
+        out.gemini = /Google AI Ultra|\bULTRA\b/.test(text) ? 'Google AI Ultra' : /Google AI Pro|Gemini Advanced|\bPRO\b/.test(text) ? 'Google AI Pro' : /sign in/i.test(text) ? null : 'Free'
+      }
+      return out
+    } finally {
+      await page?.close().catch(() => {})
+      await b.close().catch(() => {})
+    }
+  })
+  busy = run.catch(() => {})
+  return run.catch(() => out)
+}

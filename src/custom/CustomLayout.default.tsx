@@ -59,6 +59,9 @@ import {
   onChatPick,
   setChatPick,
   plan as puterPlan,
+  plans as myPlans,
+  describe as describeChat,
+  type Plans as MyPlans,
   signIn as puterSignIn,
   type Account as PuterAccount,
   type FamilyId,
@@ -788,7 +791,18 @@ function ChatModelPick() {
       window.clearInterval(id)
     }
   }, [pick])
-  const tier = pick === 'morpha' ? 'Local · tools' : !acct?.signedIn ? '' : acct.spent ? 'Allowance used' : acct.premium ? 'Puter Premium' : 'Puter Free'
+  // Your plan and how this model answers ("Claude Pro · API key (…)", "… · via Puter Free").
+  const [mine, setMine] = useState<MyPlans | null>(null)
+  useEffect(() => {
+    if (pick === 'morpha') return
+    let alive = true
+    void myPlans().then((x) => alive && x && setMine(x))
+    return () => {
+      alive = false
+    }
+  }, [pick])
+  const d = pick === 'morpha' ? null : describeChat(pick, mine, acct)
+  const tier = pick === 'morpha' ? 'Local · tools' : !acct?.signedIn && !mine?.keys?.[pick] ? '' : (d?.text ?? '')
   return (
     <span className="vg-chatpick">
       <label className="vg-brain" title="The model that answers in this chat. Automations always run on the local model.">
@@ -802,8 +816,12 @@ function ChatModelPick() {
           ))}
         </select>
       </label>
-      {tier && <span className={`vg-tier vg-tier-${/Premium/.test(tier) ? 'pro' : /Free/.test(tier) ? 'free' : 'other'}`}>{tier}</span>}
-      {pick !== 'morpha' && acct && !acct.signedIn && (
+      {tier && (
+        <span className={`vg-tier vg-tier-${d?.kind ?? 'other'}`} title={tier}>
+          {tier}
+        </span>
+      )}
+      {pick !== 'morpha' && acct && !acct.signedIn && !mine?.keys?.[pick] && (
         <button
           type="button"
           className="vg-chat-orb"
@@ -1172,6 +1190,7 @@ function ModelUsage({ i }: { i: number }) {
   // there), then the chat models through Puter.
   const ids = u ? ['local', ...u.brains.options.map((o) => o.id).filter((id) => id !== 'local')] : []
   const [puter, setPuter] = useState<PuterPlan | null>(null)
+  const [mine, setMine] = useState<MyPlans | null>(null)
   const [pick, setPick] = useState(chatPick)
   useEffect(() => {
     let alive = true
@@ -1180,6 +1199,8 @@ function ModelUsage({ i }: { i: number }) {
       void puterPlan()
         .then((p) => alive && setPuter(p))
         .catch(() => undefined)
+      // Your plans (Claude Pro, ChatGPT Plus …) and API keys, from the bridge.
+      void myPlans().then((x) => alive && x && setMine(x))
     }
     look()
     const off = onChatPick(look)
@@ -1190,11 +1211,9 @@ function ModelUsage({ i }: { i: number }) {
       window.clearInterval(id)
     }
   }, [])
-  // The Puter account's plan, said as such: a Claude Pro or ChatGPT Plus
-  // subscription is not this plan (it does not reach apps), and "Free" alone
-  // read as if MORPHA had got that wrong.
-  const puterTier = !puter?.signedIn ? 'Not signed in' : puter.spent ? 'Allowance used' : puter.premium ? 'Puter Premium' : 'Puter Free'
-  const chatIds = CHAT_FAMILIES.map((f) => f.id).filter((f) => lines[`chat:${f}`] || (puter?.signedIn && isFamilyOn(f)) || f === pick)
+  const chatIds = CHAT_FAMILIES.map((f) => f.id).filter(
+    (f) => lines[`chat:${f}`] || ((puter?.signedIn || mine?.keys?.[f]) && isFamilyOn(f)) || f === pick || (mine?.plans as Record<string, string | null> | undefined)?.[f],
+  )
   const chatLabel = (f: string) => CHAT_FAMILIES.find((x) => x.id === f)?.label ?? f
   /** The plan each of the bridge's models is on, shown as a tag. */
   const planOf = (id: string) => {
@@ -1205,7 +1224,6 @@ function ModelUsage({ i }: { i: number }) {
     if (id === 'gemini') return { text: 'Free key', kind: 'free' }
     return { text: 'Free', kind: 'free' }
   }
-  const tierKind = (t: string) => (/Premium/.test(t) ? 'pro' : /Free/.test(t) ? 'free' : 'other')
   const useLine = (l: UsageLine | undefined) =>
     l
       ? `${l.requests} request${l.requests === 1 ? '' : 's'} · ${kmb(l.input + l.cached + l.output)} tokens ${range === 'today' ? 'today' : 'this week'}`
@@ -1240,7 +1258,7 @@ function ModelUsage({ i }: { i: number }) {
               Automations: <b>Local</b>
               {' · '}
               Chat: <b>{pick === 'morpha' ? 'Local' : chatLabel(pick)}</b>
-              {pick !== 'morpha' && ` (${puterTier}${puter?.pct != null ? `, ${puter.pct}% of this month's allowance used` : ''})`}
+              {pick !== 'morpha' && ` (${describeChat(pick, mine, puter).text})`}
             </span>
             <button type="button" className="vg-use-more" aria-expanded={details} onClick={() => setDetails(!details)}>
               {details ? 'Less' : 'Details'}
@@ -1289,15 +1307,21 @@ function ModelUsage({ i }: { i: number }) {
                 and one monthly allowance shared by all of them. */}
             {chatIds.map((f) => {
               const l = lines[`chat:${f}`]
-              const on = Boolean(puter?.signedIn) && isFamilyOn(f as FamilyId)
-              const tier = on ? puterTier : puter?.signedIn ? 'Disconnected' : 'Not signed in'
-              const pct = puter?.pct
+              const keyed = Boolean(mine?.keys?.[f])
+              const on = (Boolean(puter?.signedIn) || keyed) && isFamilyOn(f as FamilyId)
+              // Your plan, and how it answers: "Claude Pro · API key (…)" or "ChatGPT Plus · via Puter Free".
+              const d = describeChat(f as FamilyId, mine, puter)
+              const tier = on || (mine?.plans as Record<string, string | null> | undefined)?.[f] ? d.text : puter?.signedIn ? 'Disconnected' : 'Not signed in'
+              // The Puter allowance bar only when Puter is what answers.
+              const pct = keyed ? null : puter?.pct
               return (
                 <li key={`chat-${f}`} className={f === pick ? 'vg-use-active' : ''}>
                   <div className="vg-use-row">
                     <span className="vg-use-name">{chatLabel(f)}</span>
                     {f === pick && <em className="vg-use-tag">chat</em>}
-                    <span className={`vg-tier vg-tier-${tierKind(tier)}`}>{tier}</span>
+                    <span className={`vg-tier vg-tier-${on ? d.kind : 'other'}`} title={tier}>
+                      {tier}
+                    </span>
                   </div>
                   {on && pct != null && (
                     <div className={`vg-use-meter ${pct >= 90 ? 'vg-hot' : pct >= 70 ? 'vg-warm' : ''}`}>

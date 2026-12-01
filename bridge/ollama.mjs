@@ -12,7 +12,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -79,26 +79,42 @@ const ourPid = () => {
 
 let starting = null
 
+/** The local model's context in tokens: JARVIS_CONTEXT, else at least 32,768. */
+export function contextLength() {
+  if (Number(process.env.JARVIS_CONTEXT) > 0) return Number(process.env.JARVIS_CONTEXT)
+  return Math.max(Number(process.env.OLLAMA_CONTEXT_LENGTH) || 0, 32768)
+}
+
 /**
  * Make sure the server is answering (start it, hidden, if not). Resolves true
  * once it answers; false if Ollama is not installed or would not start.
  */
 export function startOllama() {
+  // Asked for now: the server is not stopped as idle for another minute.
+  try {
+    if (existsSync(PID_FILE)) utimesSync(PID_FILE, new Date(), new Date())
+  } catch {
+    /* only the idle clock */
+  }
   return (starting ??= (async () => {
     if (await up()) return true
     const program = exe()
     if (!program) return false
-    // Ollama's default context is too small for Morpha's tools and the question
-    // together; 16,384 tokens fits them. With a graphics card the context is
-    // kept at 8 bits (with flash attention), half the memory: the 4B model then
-    // fits on a 6 GB card instead of spilling onto the CPU. Not without one: on
-    // the CPU the same settings made answers twice as slow. A value the user set is kept.
-    const env = { ...process.env, OLLAMA_CONTEXT_LENGTH: process.env.OLLAMA_CONTEXT_LENGTH || '16384' }
+    // Automations run on this model with no token limit of their own, so the
+    // context is as large as fits: 32,768 tokens (the 4B model at 8 bits on a
+    // 6 GB card: 3.7 GB, all on the card; at 65,536 it spilled onto the CPU).
+    // A larger value the user set is kept; the 16,384 the installer used to set
+    // is raised. With a graphics card the context is kept at 8 bits (with flash
+    // attention), half the memory. Not without one: on the CPU the same
+    // settings made answers twice as slow.
+    const env = { ...process.env, OLLAMA_CONTEXT_LENGTH: String(contextLength()) }
     if (hasGpu()) {
       env.OLLAMA_FLASH_ATTENTION = process.env.OLLAMA_FLASH_ATTENTION || '1'
       env.OLLAMA_KV_CACHE_TYPE = process.env.OLLAMA_KV_CACHE_TYPE || 'q8_0'
     }
-    const child = spawn(program, ['serve'], { windowsHide: true, stdio: 'ignore', env })
+    // JARVIS_OLLAMA_LOG=<file>: the server's own log, to see why it failed.
+    const log = process.env.JARVIS_OLLAMA_LOG ? openSync(process.env.JARVIS_OLLAMA_LOG, 'a') : 'ignore'
+    const child = spawn(program, ['serve'], { windowsHide: true, stdio: ['ignore', log, log], env })
     child.on('error', () => {})
     if (child.pid) writeFileSync(PID_FILE, String(child.pid))
     console.log('[jarvis] started Ollama for the offline model')
@@ -152,3 +168,16 @@ export function parkOllamaStartup() {
 
 /** True if a server JARVIS started is (thought to be) running. */
 export const ollamaIsOurs = () => Boolean(ourPid())
+
+/**
+ * Milliseconds since the local model was last asked for (startOllama called),
+ * from the pid file's time: the same for every process (the bridge, and an
+ * automation run from the command line). Infinity if JARVIS started none.
+ */
+export function ollamaIdleMs() {
+  try {
+    return Date.now() - statSync(PID_FILE).mtimeMs
+  } catch {
+    return Infinity
+  }
+}

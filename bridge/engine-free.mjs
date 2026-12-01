@@ -32,6 +32,7 @@ import { visionServer } from './vision.mjs'
  */
 export async function writeText(instruction) {
   try {
+    await ensureLocal()
     const r = await generateText({
       model: freeModel(),
       system: 'Write only the text requested, ready to use as it is. No preface, no quotes.',
@@ -42,6 +43,15 @@ export async function writeText(instruction) {
   } catch {
     return null
   }
+}
+
+/**
+ * Automations run on the local model, online or not, so Ollama is started for
+ * them (the bridge itself starts it only while the menu's brain is Local:
+ * online, automations found it stopped and failed). Resolves at once if it is up.
+ */
+async function ensureLocal() {
+  if ((process.env.JARVIS_ENGINE ?? 'ollama') === 'ollama') await startOllama()
 }
 
 /** A free model with tool support on OpenRouter; JARVIS_FREE_MODEL overrides. */
@@ -177,9 +187,15 @@ function shorten(text, max) {
   return out
 }
 
-/** With the local model, a long tool result is cut: reading it back cost minutes on a CPU. */
-const RESULT_MAX = 2500
+/**
+ * With the local model, a very long tool result is cut so that several of them
+ * still fit the context (32,768 tokens, about 110,000 characters). With a
+ * graphics card 12,000 characters each; without one 2,500, as reading a result
+ * back there costs about a minute per 4,000 characters. JARVIS_RESULT_MAX overrides.
+ */
+const resultMax = () => Number(process.env.JARVIS_RESULT_MAX) || (hasGpu() ? 12000 : 2500)
 function trimResult(text) {
+  const RESULT_MAX = resultMax()
   if (!leanTools() || text.length <= RESULT_MAX) return text
   return `${text.slice(0, RESULT_MAX)}\n(${text.length - RESULT_MAX} more characters not shown)`
 }
@@ -295,7 +311,7 @@ function groupsFor(ctx) {
 
 /**
  * Which tool groups a question needs. All of them together are about 28,000
- * tokens, more than the local model's context (16,384), and a small model picks
+ * tokens, most of the local model's context (32,768), and a small model picks
  * tools badly from a list of 140. So each question gets the always-on tools
  * (writing, the clock, battery, memory, reminders, weather) plus the groups its
  * words point to, in the order they come up, within a token budget.
@@ -367,6 +383,7 @@ const SYSTEM =
   'When a piece of text must be written (a message, a reply, a note), call write_text and use its output as it is; ' +
   'if you did, put that text in your answer word for word. ' +
   'Earlier messages are what was said before in this conversation: use them for "it", "that", "the video you just made". ' +
+  'They may be out of date: anything that changes (credits, messages, weather, files, the time) is checked with its tool again. ' +
   'Answer briefly. Never repeat a long tool result (a list of files, search results, a page): ' +
   'give its gist in one or two sentences, such as how many items and the few that matter.'
 
@@ -400,11 +417,12 @@ export function isLimit(err) {
   return texts.some((t) => LIMIT.test(t))
 }
 
-/**
- * Ask the free model a question; it may call tools along the way.
- * A usage limit is not an error: it returns { limited: true } with a sentence
- * the app can show, so the caller can move to another model.
- */
+/** "Make a reel …", "a 3-scene video …", "a short film in four scenes". */
+export function isReelRequest(question) {
+  const t = String(question).replace(/^\[Local time:[^\]]*\]\s*/, '').toLowerCase()
+  return /\breels?\b/.test(t) || /\b(\d+|two|three|four|five|six|several|multiple)[- ]scenes?\b/.test(t) || /\bin (\d+|two|three|four|five|six) scenes\b/.test(t)
+}
+
 /**
  * What is sent to the model for one question (the same for ask and askStreaming).
  * `history`: the session's last exchanges ({ user, reply }), so a follow-up
@@ -416,6 +434,14 @@ export function requestFor(question, ctx = NO_WINDOW, history = []) {
   const recent = history.slice(-4)
   const lastAsked = recent.at(-1)?.user
   const picked = toolsFor(lastAsked ? `${question}\n${lastAsked}` : question, ctx)
+  // A reel (or a video of several scenes) is ONE make_reel call: it makes every
+  // scene itself. Offered single clips and pictures too, the model made each
+  // scene first and then the reel made them again (48 Flow credits for a
+  // 2-scene reel instead of 24), so for a reel they are not offered.
+  if (isReelRequest(question)) {
+    const { generate_video_clip, generate_image, ...rest } = picked.tools
+    picked.tools = rest
+  }
   const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s))
   const messages = [
     ...recent.flatMap((x) => [
@@ -429,26 +455,33 @@ export function requestFor(question, ctx = NO_WINDOW, history = []) {
     options: {
       model: freeModel(),
       tools: picked.tools,
-      // Up to 10 tool steps: the model is local, so a step costs only time.
-      // Enough for real multi-step jobs (find the contact, write, send); the
-      // cap stops a model that loops.
-      stopWhen: stepCountIs(Number(process.env.JARVIS_MAX_STEPS) || 10),
+      // No step limit: the model is local, so a step costs only time, and an
+      // automation runs until it is done. Stop in the window ends one that
+      // loops. JARVIS_MAX_STEPS sets a limit.
+      stopWhen: stepCountIs(Number(process.env.JARVIS_MAX_STEPS) || Infinity),
       system: SYSTEM,
       messages,
       providerOptions: NO_THINKING,
-      // A cap per step, so a rambling answer cannot run for minutes on a CPU.
-      // Not lower: a step that writes content (a table on screen, a document)
-      // needs room, and 400 cut the screen table off half-way. The answer
-      // itself stays short: the instructions ask for that.
+      // No cap on the tokens a step may write: the local model has no limit,
+      // and a step that writes content (a document, a table, a website) needs
+      // all it takes. The answer itself stays short: the instructions ask for
+      // that. JARVIS_MAX_OUTPUT sets a cap.
       // Temperature 0: the small model takes its most likely tool every time,
       // instead of now and then none.
-      ...(leanTools() ? { maxOutputTokens: hasGpu() ? 2048 : 1024, temperature: 0 } : {}),
+      ...(Number(process.env.JARVIS_MAX_OUTPUT) > 0 ? { maxOutputTokens: Number(process.env.JARVIS_MAX_OUTPUT) } : {}),
+      ...(leanTools() ? { temperature: 0 } : {}),
     },
   }
 }
 
+/**
+ * Ask the free model a question; it may call tools along the way.
+ * A usage limit is not an error: it returns { limited: true } with a sentence
+ * the app can show, so the caller can move to another model.
+ */
 export async function ask(question, ctx = NO_WINDOW, history = []) {
   try {
+    await ensureLocal()
     const r = await generateText(requestFor(question, ctx, history).options)
     return { limited: false, text: r.text, calls: r.steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)), usage: r.usage }
   } catch (err) {
@@ -466,6 +499,7 @@ export async function ask(question, ctx = NO_WINDOW, history = []) {
  */
 export async function askStreaming(question, send, signal, ctx = NO_WINDOW, history = []) {
   try {
+    await ensureLocal()
     const req = requestFor(question, ctx, history)
     console.log(`[jarvis] tools for this question: ${req.names.join(', ')}`)
     const r = streamText({ ...req.options, abortSignal: signal })
@@ -508,4 +542,6 @@ if (process.argv[1]?.replace(/\\/g, '/').endsWith('bridge/engine-free.mjs')) {
   const q = process.argv.slice(2).join(' ') || 'What time is it and how much battery is left?'
   const out = await ask(q)
   console.log(JSON.stringify(out, null, 2))
+  // The Ollama server this run started kept it waiting; the bridge stops it once idle.
+  process.exit(0)
 }

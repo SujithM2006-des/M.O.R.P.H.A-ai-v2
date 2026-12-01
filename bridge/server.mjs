@@ -12,7 +12,7 @@
 import { WebSocketServer } from 'ws'
 import { pcServer, runPcTool } from './pc.mjs'
 import { folderQuestion, lastActionQuestion, offlineFileSteps } from './offline-files.mjs'
-import { ollamaIsOurs, parkOllamaStartup, startOllama, stopOllama } from './ollama.mjs'
+import { ollamaIdleMs, ollamaIsOurs, parkOllamaStartup, startOllama, stopOllama } from './ollama.mjs'
 import { UNDO_RE, lastChange, undoLast } from './undo.mjs'
 import { matchRoutine, routineCommand } from './routines.mjs'
 import { sendScheduled, showWhatsApp, whatsappServer } from './whatsapp.mjs'
@@ -2249,13 +2249,14 @@ const IN_FLIGHT = new Map()
 // Ollama runs only while the local model is the one answering (or about to):
 // started when it is, stopped a minute after it no longer is — never left
 // running in the background (bridge/ollama.mjs).
-let ollamaIdle = 0
+// Automations start it themselves (engine-free.mjs), so it is stopped only a
+// minute after the model was last asked for — counted from that moment, not
+// from a counter that went on counting while it was stopped (that stopped a
+// freshly started server mid-automation).
 function tendOllama() {
   if (currentBrain() === 'local') {
-    ollamaIdle = 0
     void startOllama()
-  } else if (ollamaIsOurs() && !IN_FLIGHT.size && ++ollamaIdle >= 10) {
-    ollamaIdle = 0
+  } else if (ollamaIsOurs() && !IN_FLIGHT.size && ollamaIdleMs() > 60_000) {
     stopOllama()
   }
 }

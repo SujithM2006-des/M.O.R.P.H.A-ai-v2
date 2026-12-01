@@ -1,6 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickGroups, toolsFor } from '../bridge/engine-free.mjs'
+import { isReelRequest, pickGroups, requestFor, toolsFor } from '../bridge/engine-free.mjs'
+
+test('a reel is one make_reel call: single clips and pictures are not offered for it', () => {
+  for (const q of ['make a 2-scene AI video reel of a lion in a suit', 'make a video in three scenes about coffee', 'create a reel about my trip']) {
+    assert.ok(isReelRequest(q), q)
+    const tools = Object.keys(requestFor(q).options.tools)
+    assert.ok(tools.includes('make_reel'), `${q}: make_reel offered`)
+    assert.ok(!tools.includes('generate_video_clip') && !tools.includes('generate_image'), `${q}: ${tools.join(',')}`)
+  }
+  // A single clip or picture still gets its own tool.
+  assert.ok(!isReelRequest('generate a short video clip of a cat'))
+  assert.ok(Object.keys(requestFor('generate a short video clip of a cat').options.tools).includes('generate_video_clip'))
+  assert.ok(Object.keys(requestFor('generate an image of a red car').options.tools).includes('generate_image'))
+})
 
 test("every tool's schema, as sent to the local model, is valid: each input has an object schema", () => {
   // One question per group, so every group's tools are built and checked.

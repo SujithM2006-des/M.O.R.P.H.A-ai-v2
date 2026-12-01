@@ -155,7 +155,12 @@ function ChatModelAccounts() {
     setBusy(id)
     setWhy('')
     try {
-      const a = acct?.signedIn ? acct : await puterSignIn()
+      // Every Sign in asks which account: Puter is signed out first, so its
+      // sign-in window opens (Continue with Google, another account …) instead
+      // of quietly reusing the last one. One Puter account serves every chat
+      // model, so the one chosen here is theirs too.
+      await puterSignOut().catch(() => {})
+      const a = await puterSignIn()
       setAcct(a)
       if (a.signedIn) setFamilyOn(id, true)
     } catch (err) {
@@ -186,6 +191,18 @@ function ChatModelAccounts() {
     if (x) setP(x)
     if (!(x?.plans as Record<string, string | null> | undefined)?.[id]) setWhy("Couldn't read that plan: make sure you are signed in in MORPHA's window, then try again.")
     setBusy('')
+  }
+  // Disconnect a chat model: out of the chat menu, and for Claude also signed
+  // out of claude.ai in MORPHA's window (its plan forgotten), so the next
+  // "Read my plan" asks which account.
+  const disconnectChat = async (id: FamilyId) => {
+    setFamilyOn(id, false)
+    if (id === 'claude') {
+      setBusy(`plan-${id}`)
+      await bfetch(`${BRIDGE_HTTP_URL}/accounts/claude/logout`, { method: 'POST' }).catch(() => {})
+      setP(await myPlans())
+      setBusy('')
+    }
   }
   const saveKey = async (id: FamilyId, key: string | null) => {
     setBusy(`key-${id}`)
@@ -260,7 +277,7 @@ function ChatModelAccounts() {
             ) : on ? (
               <span className="su-acc-done">
                 <span className="su-acc-ok">✓ Connected</span>
-                <button type="button" className="su-acc-off" onClick={() => setFamilyOn(f.id, false)}>
+                <button type="button" className="su-acc-off" onClick={() => void disconnectChat(f.id)}>
                   Disconnect
                 </button>
               </span>
@@ -465,6 +482,10 @@ export function Setup() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ [id]: null }),
       }).catch(() => {})
+      // Signed out of OpenRouter too, so the next Sign in asks which account
+      // (with the site still signed in, it went straight in). Gemini's sign-in
+      // always starts at Google's account chooser.
+      if (id === 'openrouter') await bfetch(`${BRIDGE_HTTP_URL}/accounts/openrouter/logout`, { method: 'POST' }).catch(() => {})
     }
     await loadAccounts()
     setLeaving('')

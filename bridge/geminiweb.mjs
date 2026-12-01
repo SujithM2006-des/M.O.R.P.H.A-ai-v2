@@ -1524,3 +1524,43 @@ export async function readPlans({ start = false } = {}) {
   busy = run.catch(() => {})
   return run.catch(() => out)
 }
+
+/**
+ * Sign JARVIS's window out of a site (Claude, OpenRouter): its cookies and
+ * the site's own storage cleared, so the next sign-in asks which account
+ * instead of going straight in. Google (Gemini, Flow) keeps its sign-in.
+ * True when no session cookie is left.
+ */
+const SITES_OUT = {
+  claude: { url: 'https://claude.ai/', domains: /(^|\.)(claude\.ai|anthropic\.com)$/, cookie: /^sessionKey$/ },
+  openrouter: { url: 'https://openrouter.ai/', domains: /(^|\.)(openrouter\.ai|clerk\.openrouter\.ai)$/, cookie: /^__(client|session)/ },
+}
+export async function siteLogout(site) {
+  const s = SITES_OUT[site]
+  if (!s) throw new Error(`Unknown site ${site}.`)
+  if (!(await up())) return true // the window is not running: nothing signed in to clear now
+  const run = busy.then(async () => {
+    const b = await connect()
+    let page
+    try {
+      const ctx = b.contexts()[0]
+      page = await ctx.newPage()
+      await page.goto(s.url, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {})
+      await page.evaluate(() => {
+        try {
+          localStorage.clear()
+          sessionStorage.clear()
+        } catch {
+          /* nothing stored */
+        }
+      }).catch(() => {})
+      await ctx.clearCookies({ domain: s.domains })
+      return !(await ctx.cookies(s.url)).some((c) => s.cookie.test(c.name))
+    } finally {
+      await page?.close().catch(() => {})
+      await b.close().catch(() => {})
+    }
+  })
+  busy = run.catch(() => {})
+  return run
+}

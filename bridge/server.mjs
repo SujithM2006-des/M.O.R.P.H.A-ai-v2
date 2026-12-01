@@ -36,7 +36,7 @@ import { PROMPT_SOCIAL } from './social.mjs'
 import { recordLimit, recordUsage, usageInfo } from './usage.mjs'
 import { providerLimits } from './limits.mjs'
 import { feedbackPrompt, recordFeedback } from './feedback.mjs'
-import { autoSetupKey, chatgptLogout, chatgptSignIn, chatgptSignedIn, claudeSignIn, readPlans } from './geminiweb.mjs'
+import { autoSetupKey, chatgptLogout, chatgptSignIn, chatgptSignedIn, claudeSignIn, readPlans, siteLogout } from './geminiweb.mjs'
 import { CHAT_KEYED, chatModelFor, chatWithKey, hasChatKey } from './chatkeys.mjs'
 
 /** A quick call that only succeeds with a working key. */
@@ -88,6 +88,15 @@ const savePlans = (seen) => {
   const before = loadPlans()
   const next = { ...before, at: new Date().toISOString() }
   for (const k of ['claude', 'chatgpt', 'gemini']) if (seen?.[k]) next[k] = seen[k]
+  try {
+    writeFileSync(PLANS_FILE, JSON.stringify(next))
+  } catch {
+    /* shown again next read */
+  }
+}
+/** A site signed out: its plan is not known any more (the next account may differ). */
+const forgetPlan = (site) => {
+  const next = { ...loadPlans(), [site]: null }
   try {
     writeFileSync(PLANS_FILE, JSON.stringify(next))
   } catch {
@@ -1442,12 +1451,27 @@ const handleRequest = async (req, res) => {
     res.writeHead(200, { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     return res.end(JSON.stringify({ ...keyJobs, keys: maskedKeys() }))
   }
+  // Disconnect Claude or OpenRouter: sign JARVIS's window out of the site, so
+  // the next Sign in asks which account (it went straight in before).
+  if (req.method === 'POST' && (req.url === '/accounts/claude/logout' || req.url === '/accounts/openrouter/logout')) {
+    const site = req.url.split('/')[2]
+    let ok = false
+    try {
+      ok = await siteLogout(site)
+      if (site === 'claude') forgetPlan('claude')
+    } catch (err) {
+      console.log(`[jarvis] ${site} sign-out failed: ${err.message}`)
+    }
+    res.writeHead(ok ? 200 : 500, { ...cors, 'content-type': 'application/json; charset=utf-8' })
+    return res.end(JSON.stringify({ ok }))
+  }
   // Disconnect ChatGPT: sign JARVIS's window out of it (to switch accounts).
   if (req.method === 'POST' && req.url === '/accounts/chatgpt/logout') {
     let ok = false
     try {
       ok = await chatgptLogout()
       rememberChatgpt(false)
+      forgetPlan('chatgpt')
     } catch (err) {
       console.log(`[jarvis] ChatGPT sign-out failed: ${err.message}`)
     }

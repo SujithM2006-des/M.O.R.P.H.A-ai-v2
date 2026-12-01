@@ -1458,6 +1458,17 @@ export function claudeSignIn(timeoutMs = 5 * 60_000) {
 
 /** Claude: the organisation's capabilities say the plan (claude_max, claude_pro). */
 function claudePlanOf(orgs) {
+  // Claude's own name for the plan first (plan_display_name, or
+  // analytics_subscription_plan: claude_free / claude_pro / claude_max),
+  // from the chat organisation — not the API one beside it.
+  const list = Array.isArray(orgs) ? orgs : []
+  const chat = list.find((o) => (o?.capabilities ?? []).includes('chat')) ?? list[0]
+  if (chat?.plan_display_name) return String(chat.plan_display_name).replace(/^Claude\s+/i, '')
+  const sub = String(chat?.analytics_subscription_plan ?? '').toLowerCase()
+  const named = { claude_free: 'Free', claude_pro: 'Pro', claude_max: 'Max', claude_team: 'Team', claude_enterprise: 'Enterprise' }[sub]
+  if (named) return named
+  if (/max/.test(sub)) return 'Max'
+  if (/pro/.test(sub)) return 'Pro'
   const caps = new Set((Array.isArray(orgs) ? orgs : []).flatMap((o) => [...(o?.capabilities ?? []), String(o?.rate_limit_tier ?? '')]))
   const has = (re) => [...caps].some((c) => re.test(String(c)))
   if (has(/max/i)) return 'Max'
@@ -1465,6 +1476,39 @@ function claudePlanOf(orgs) {
   if (has(/raven|team/i)) return 'Team'
   if (has(/pro/i)) return 'Pro'
   return caps.size ? 'Free' : null
+}
+
+/**
+ * Gemini's plan from its page, in a new minimised window in the background
+ * (never the user's tab): the label under the account name in the sidebar —
+ * "Plus", "Pro", "Ultra" — or Free when there is none.
+ */
+async function geminiPlanHidden(b, ctx) {
+  const cdp = await b.newBrowserCDPSession()
+  let targetId = null
+  try {
+    const opened = ctx.waitForEvent('page', { timeout: 20_000 }).catch(() => null)
+    ;({ targetId } = await cdp.send('Target.createTarget', { url: APP, newWindow: true, background: true, windowState: 'minimized' }))
+    const page = await opened
+    if (!page) return null
+    await page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {})
+    // The sidebar fills in after the page: wait for the account name's line.
+    let text = ''
+    for (let i = 0; i < 10; i++) {
+      await page.waitForTimeout(1000).catch(() => {})
+      text = await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')
+      if (/\n\s*(Free|Plus|Pro|Ultra|Google AI \w+)\s*(\n|$)/.test(text)) break
+    }
+    if (/\bsign in\b/i.test(text) && !/New chat/i.test(text)) return null
+    const m = text.match(/\n\s*(?:Google AI\s+)?(Plus|Pro|Ultra)\s*(\n|$)/) ?? text.match(/Google AI (Plus|Pro|Ultra)|Gemini (Advanced)/)
+    if (!m) return 'Free'
+    return m[1] === 'Advanced' ? 'Google AI Pro' : `Google AI ${m[1]}`
+  } catch {
+    return null
+  } finally {
+    if (targetId) await cdp.send('Target.closeTarget', { targetId }).catch(() => {})
+    await cdp.detach().catch(() => {})
+  }
 }
 
 /** ChatGPT: the session's plan type (plus, pro, team …). */
@@ -1489,35 +1533,29 @@ export async function readPlans({ start = false } = {}) {
   }
   const run = busy.then(async () => {
     const b = await connect()
-    let page
     try {
       const ctx = b.contexts()[0]
       const now = Date.now() / 1000
       const has = async (site, name) => (await ctx.cookies(site).catch(() => [])).some((c) => name.test(c.name) && c.value && (c.expires <= 0 || c.expires > now))
-      page = await ctx.newPage()
-      // In the background: the user's own window is not brought forward.
-      const json = async (site, url) => {
-        await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
-        return page.evaluate(async (u) => {
-          try {
-            const r = await fetch(u, { credentials: 'include' })
-            return r.ok ? await r.json() : null
-          } catch {
-            return null
-          }
-        }, url)
+      // Claude and ChatGPT: their account information asked for with the
+      // window's own sign-in, but no tab — opening one, and loading one site
+      // after another in it, popped the window up while Customize was open.
+      const json = async (url) => {
+        try {
+          const r = await ctx.request.get(url, { headers: { accept: 'application/json' }, timeout: 20_000 })
+          return r.ok() ? await r.json() : null
+        } catch {
+          return null
+        }
       }
-      if (await has('https://claude.ai', /^sessionKey$/)) out.claude = claudePlanOf(await json('https://claude.ai/', '/api/organizations'))
-      if (await has('https://chatgpt.com', /^__Secure-next-auth\.session-token/)) out.chatgpt = chatgptPlanOf(await json('https://chatgpt.com/', '/api/auth/session'))
-      if (await has('https://google.com', /^(SID|__Secure-1PSID)$/)) {
-        await page.goto(APP, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {})
-        await page.waitForTimeout(2500).catch(() => {})
-        const text = await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')
-        out.gemini = /Google AI Ultra|\bULTRA\b/.test(text) ? 'Google AI Ultra' : /Google AI Pro|Gemini Advanced|\bPRO\b/.test(text) ? 'Google AI Pro' : /sign in/i.test(text) ? null : 'Free'
-      }
+      if (await has('https://claude.ai', /^sessionKey$/)) out.claude = claudePlanOf(await json('https://claude.ai/api/organizations'))
+      if (await has('https://chatgpt.com', /^__Secure-next-auth\.session-token/)) out.chatgpt = chatgptPlanOf(await json('https://chatgpt.com/api/auth/session'))
+      // Gemini shows the plan only on its page (under the name: Plus, Pro,
+      // Ultra), so it is read in a minimised window of its own, behind
+      // everything, closed again after.
+      if (await has('https://google.com', /^(SID|__Secure-1PSID)$/)) out.gemini = await geminiPlanHidden(b, ctx)
       return out
     } finally {
-      await page?.close().catch(() => {})
       await b.close().catch(() => {})
     }
   })

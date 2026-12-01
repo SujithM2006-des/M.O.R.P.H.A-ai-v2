@@ -128,9 +128,9 @@ function ChatModelAccounts() {
   useEffect(() => onChatPick(() => bump((x) => x + 1)), [])
   useEffect(() => {
     let alive = true
-    // The plans as last read at once, then read again (a few seconds).
+    // The plans as last read. Read again only on "Read my plan": reading on
+    // every open of Customize popped MORPHA's browser window up.
     void myPlans().then((x) => alive && x && setP(x))
-    void myPlans(true).then((x) => alive && x && setP(x))
     void puterAccount().then((a) => alive && setAcct(a))
     void puterModels()
       .then((m) => alive && setHave(m))

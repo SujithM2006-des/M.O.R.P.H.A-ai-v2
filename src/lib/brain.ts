@@ -1,20 +1,32 @@
 import * as bridge from './bridge'
 import type { AskHandlers } from './bridge'
-import type { Blade, Panel } from '../store'
+import { useStore, type Blade, type Panel } from '../store'
+import { cancelChat, chat, chatPick } from './puter'
 
 export type { AskHandlers }
 export type { ConnectionState } from './bridge'
 
 /**
- * The brain: the local bridge (bridge/server.mjs), which answers every
- * question with the free engine. Conversation state lives in the bridge, so
- * no history is threaded through here.
+ * The brain. Automations (and anything spoken) go to the local bridge
+ * (bridge/server.mjs), which answers with the local model and its tools.
+ * A typed request in the chat view ("[Chat] …") goes to the chat model picked
+ * above the chat (Claude, ChatGPT, Gemini … through Puter, src/lib/puter.ts),
+ * with the session's earlier turns as its history — or to the bridge too when
+ * the pick is "Morpha (local)".
  */
 export async function ask(
   prompt: string,
   handlers: AskHandlers,
   session = 'main',
 ): Promise<{ text: string; tools: string[] }> {
+  const family = chatPick()
+  if (family !== 'morpha' && /^\[Chat\]\s/.test(prompt)) {
+    const turns = useStore.getState().sessions.find((x) => x.id === session)?.turns ?? []
+    // The question just asked is already the last turn on screen: not history.
+    const past = turns.at(-1)?.role === 'user' ? turns.slice(0, -1) : turns
+    const { text } = await chat(family, prompt.replace(/^\[Chat\]\s*/, ''), past, (d) => handlers.onText?.(d), session)
+    return { text, tools: [] }
+  }
   return bridge.ask(prompt, handlers, session)
 }
 
@@ -122,6 +134,7 @@ export function watchCapture(
  */
 export function cancel(session?: string): void {
   bridge.cancel(session)
+  cancelChat(session ?? useStore.getState().activeSession)
 }
 
 /** The older name for `cancel()`. */

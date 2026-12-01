@@ -23,6 +23,7 @@
   "dependencies": {
     "@ai-sdk/mcp": "2.0.99",
     "@ai-sdk/openai-compatible": "2.0.93",
+    "@heyputer/puter.js": "2.6.5",
     "@mediapipe/tasks-vision": "^1.0.1",
     "@picovoice/porcupine-web": "^4.0.1",
     "@picovoice/web-voice-processor": "^4.0.10",

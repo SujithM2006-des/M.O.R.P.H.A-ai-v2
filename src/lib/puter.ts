@@ -1,0 +1,266 @@
+/**
+ * Chat models through Puter (puter.com): Claude, ChatGPT, Gemini, Grok,
+ * DeepSeek, Mistral, Llama, Qwen — and Blackbox if Puter lists it — with one
+ * Puter sign-in and no API keys.
+ *
+ * Free or premium is Puter's "user pays" model: every Puter account has a free
+ * monthly allowance, and a subscribed one (puter.auth.getUser().subscribed) has
+ * paid credit. Free accounts get each family's small, fast model, so the free
+ * allowance lasts; subscribed accounts get its flagship (PREFER). Detected, not
+ * set: subscribing on Puter switches every family to premium on the next check.
+ *
+ * Only the chat view uses these models (typed requests answered on screen).
+ * Automations stay on the local model, with their tools (bridge/engine-free.mjs).
+ *
+ * The SDK is loaded the first time it is needed (about 3 MB), not at start.
+ */
+import type { Turn } from '../store'
+
+type Puter = typeof import('@heyputer/puter.js').default
+
+let sdk: Promise<Puter> | null = null
+function load(): Promise<Puter> {
+  sdk ??= import('@heyputer/puter.js').then((m) => (m.puter ?? m.default) as Puter).catch((err) => {
+    sdk = null
+    throw err
+  })
+  return sdk
+}
+
+/** The model families the chat offers, in menu order. */
+export const FAMILIES = [
+  { id: 'claude', label: 'Claude', match: /claude|anthropic/ },
+  { id: 'chatgpt', label: 'ChatGPT', match: /\bgpt|openai|chatgpt|\bo[1-9]\b/ },
+  { id: 'gemini', label: 'Gemini', match: /gemini/ },
+  { id: 'grok', label: 'Grok', match: /grok|x-ai|xai/ },
+  { id: 'deepseek', label: 'DeepSeek', match: /deepseek/ },
+  { id: 'mistral', label: 'Mistral', match: /mistral|mixtral|codestral|magistral/ },
+  { id: 'llama', label: 'Llama', match: /llama/ },
+  { id: 'qwen', label: 'Qwen', match: /qwen/ },
+  { id: 'blackbox', label: 'Blackbox', match: /blackbox/ },
+] as const
+export type FamilyId = (typeof FAMILIES)[number]['id']
+
+/** Not chat models: pictures, speech, embeddings, moderation, OCR. */
+const NOT_CHAT = /image|dall-?e|imagen|tts|speech|audio|realtime|transcri|whisper|embed|moderation|guard|search-preview|veo|sora|video|ocr|robotics|-mt-|character|voxtral/i
+
+/**
+ * Each family's model for a free account (small and fast, so the free
+ * allowance lasts) and for a premium one (its flagship), best first. The first
+ * that Puter lists is used. Puter gives no prices to a signed-out list, so the
+ * order is set here; a family with none of these falls back to its own ids.
+ */
+const PREFER: Record<FamilyId, { free: string[]; premium: string[] }> = {
+  claude: { free: ['claude-haiku-5-5', 'claude-haiku-4-5-20251001'], premium: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5'] },
+  chatgpt: { free: ['gpt-5.4-nano', 'gpt-5-nano', 'gpt-5.4-mini', 'gpt-4o-mini'], premium: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.5-2026-04-23'] },
+  gemini: { free: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'], premium: ['gemini-4-carbon', 'gemini-4-argon', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'] },
+  grok: { free: ['grok-4-1-fast-non-reasoning', 'grok-4-20-non-reasoning'], premium: ['grok-4.7', 'grok-4.6', 'grok-4.5'] },
+  deepseek: { free: ['deepseek-flash', 'deepseek-v4.1-flash'], premium: ['deepseek-v4-pro'] },
+  mistral: { free: ['mistral-small-2603'], premium: ['mistral-large-4', 'mistral-large-2512'] },
+  llama: { free: [], premium: [] },
+  qwen: { free: ['qwen3.7-flash', 'qwen-flash'], premium: ['qwen3.7-max', 'qwen-max'] },
+  blackbox: { free: [], premium: [] },
+}
+
+/**
+ * Each family's chat model ids from Puter's live list: Puter's own ids first
+ * ("claude-sonnet-5-5"), then ones resold through another service
+ * ("openrouter:…"), which are used only when a family has no own ones.
+ */
+let catalog: Promise<Record<string, string[]>> | null = null
+export function models(): Promise<Record<string, string[]>> {
+  catalog ??= (async () => {
+    const puter = await load()
+    const list = (await puter.ai.listModels()) as Record<string, unknown>[]
+    const own: Record<string, string[]> = {}
+    const resold: Record<string, string[]> = {}
+    for (const m of list) {
+      const id = String(m.id ?? '')
+      const hay = `${id} ${String(m.provider ?? '')} ${String(m.name ?? '')}`.toLowerCase()
+      if (!id || NOT_CHAT.test(hay)) continue
+      // By the id first: Grok served through Azure OpenAI is still Grok.
+      const fam = FAMILIES.find((f) => f.match.test(id.toLowerCase())) ?? FAMILIES.find((f) => f.match.test(hay))
+      if (fam) ((id.includes(':') ? resold : own)[fam.id] ??= []).push(id)
+    }
+    const out: Record<string, string[]> = {}
+    for (const f of FAMILIES) {
+      const ids = own[f.id]?.length ? own[f.id] : resold[f.id]
+      if (ids?.length) out[f.id] = ids
+    }
+    return out
+  })().catch((err) => {
+    catalog = null
+    throw err
+  })
+  return catalog
+}
+
+export type Account = {
+  signedIn: boolean
+  username?: string
+  /** A subscribed Puter account: premium models. */
+  premium: boolean
+  /** The free allowance (or credit) is spent for this month. */
+  spent: boolean
+}
+
+/** Who is signed in to Puter, and on which plan. Never throws. */
+export async function account(): Promise<Account> {
+  try {
+    const puter = await load()
+    if (!puter.auth.isSignedIn()) return { signedIn: false, premium: false, spent: false }
+    const [user, usage] = await Promise.all([puter.auth.getUser(), puter.auth.getMonthlyUsage().catch(() => null)])
+    return {
+      signedIn: true,
+      username: user?.username,
+      premium: Boolean(user?.subscribed),
+      spent: usage ? usage.allowanceInfo.remaining <= 0 : false,
+    }
+  } catch {
+    return { signedIn: false, premium: false, spent: false }
+  }
+}
+
+/** Sign in to Puter. Opens Puter's own window, so call it from a click. */
+export async function signIn(): Promise<Account> {
+  const puter = await load()
+  await puter.auth.signIn()
+  return account()
+}
+
+export async function signOut(): Promise<void> {
+  const puter = await load()
+  puter.auth.signOut()
+  pickSubs.forEach((f) => f())
+}
+
+/** The model a family answers with on this plan (see PREFER). */
+export async function modelFor(family: FamilyId, premium: boolean): Promise<string | null> {
+  const all = (await models())[family]
+  if (!all?.length) return null
+  // Llama is resold under many fine-tunes: Meta's own builds when there are any.
+  const meta = family === 'llama' ? all.filter((id) => /meta-llama/i.test(id)) : []
+  const ids = meta.length ? meta : all
+  const want = PREFER[family][premium ? 'premium' : 'free']
+  const hit = want.find((w) => ids.includes(w))
+  if (hit) return hit
+  // None of the usual ones: a light-sounding id for free, a big one for premium.
+  const light = ids.find((id) => /nano|mini|lite|flash|haiku|small|fast|\b[1-9]b\b/i.test(id))
+  const big = ids.find((id) => /pro\b|max|large|opus|ultra|405b|maverick/i.test(id)) ?? ids.find((id) => /70b|90b|120b/i.test(id))
+  return (premium ? big : light) ?? ids[0]
+}
+
+// ---------------------------------------------------------------- the pick
+
+const PICK_KEY = 'morpha.chatModel'
+
+const OFF_KEY = 'morpha.chatOff'
+
+/** Families disconnected in Customize, AI accounts: left out of the chat menu. */
+function offSet(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(OFF_KEY) ?? '[]') as string[])
+  } catch {
+    return new Set()
+  }
+}
+export const isFamilyOn = (f: FamilyId): boolean => !offSet().has(f)
+/** Connect or disconnect one family; the Puter sign-in itself is not touched. */
+export function setFamilyOn(f: FamilyId, on: boolean): void {
+  const off = offSet()
+  if (on) off.delete(f)
+  else off.add(f)
+  localStorage.setItem(OFF_KEY, JSON.stringify([...off]))
+  pickSubs.forEach((fn) => fn())
+}
+
+/** "morpha" (the local model, with its tools) or a connected family id. */
+export function chatPick(): 'morpha' | FamilyId {
+  const v = localStorage.getItem(PICK_KEY)
+  return v && FAMILIES.some((f) => f.id === v) && isFamilyOn(v as FamilyId) ? (v as FamilyId) : 'morpha'
+}
+const pickSubs = new Set<() => void>()
+export function setChatPick(v: 'morpha' | FamilyId): void {
+  localStorage.setItem(PICK_KEY, v)
+  pickSubs.forEach((f) => f())
+}
+export function onChatPick(f: () => void): () => void {
+  pickSubs.add(f)
+  return () => pickSubs.delete(f)
+}
+
+// ---------------------------------------------------------------- asking
+
+/** Same rules as the bridge's chat view (bridge/server.mjs, PROMPT_CHAT). */
+const SYSTEM =
+  'You are Morpha, a personal assistant, answering in a chat window where your answer is read on screen. ' +
+  'Begin with ONE short plain sentence saying what follows (only that sentence is spoken aloud), then a blank line, ' +
+  'then the full content asked for, complete and as long as it needs, in clear Markdown: headings, lists, bold, tables, ' +
+  'and fenced code blocks with the language. If you do not know, say so.'
+
+const running = new Map<string, AbortController>()
+
+/**
+ * Ask the picked family in a chat session. `past` is the session's earlier
+ * turns (the current question not included). Streams the words to onText and
+ * resolves with the whole answer; a clear Error if it cannot answer.
+ */
+export async function chat(
+  family: FamilyId,
+  question: string,
+  past: Turn[],
+  onText: (delta: string) => void,
+  session: string,
+): Promise<{ text: string; model: string }> {
+  const label = FAMILIES.find((f) => f.id === family)?.label ?? family
+  const acct = await account()
+  if (!acct.signedIn) {
+    throw new Error(`To chat with ${label}, sign in to Puter first: the "Sign in" button above the chat (free, no card).`)
+  }
+  const model = await modelFor(family, acct.premium)
+  if (!model) throw new Error(`Puter has no ${label} model right now. Pick another model above the chat.`)
+
+  const messages = [
+    { role: 'system', content: SYSTEM },
+    ...past
+      .filter((t) => t.text.trim())
+      .slice(-20)
+      .map((t) => ({ role: t.role === 'user' ? 'user' : 'assistant', content: t.text })),
+    { role: 'user', content: question },
+  ]
+
+  running.get(session)?.abort()
+  const stop = new AbortController()
+  running.set(session, stop)
+  const puter = await load()
+  let text = ''
+  try {
+    const stream = await puter.ai.chat(messages as never, { model, stream: true, signal: stop.signal })
+    for await (const part of stream as AsyncIterable<{ type?: string; text?: string; message?: string }>) {
+      if (part?.type === 'error') throw new Error(part.message ?? 'the model failed')
+      if ((part?.type === 'text' || !part?.type) && part?.text) {
+        text += part.text
+        onText(part.text)
+      }
+    }
+    return { text, model }
+  } catch (err) {
+    if (stop.signal.aborted) return { text, model }
+    const why = err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err)
+    if (acct.spent || /insufficient|funds|credit|allowance|upgrade|payment|quota/i.test(why)) {
+      throw new Error(
+        acct.premium
+          ? `Your Puter credit is used up, so ${label} can't answer. Add credit on puter.com, or pick Morpha (local) above the chat.`
+          : `This month's free Puter allowance is used up, so ${label} can't answer. Subscribe on puter.com for premium, or pick Morpha (local) above the chat.`,
+      )
+    }
+    throw new Error(`${label} (${model}) failed: ${why}`)
+  } finally {
+    if (running.get(session) === stop) running.delete(session)
+  }
+}
+
+/** Stop the chat answer in progress in a session (the window's Stop). */
+export function cancelChat(session: string): void {
+  running.get(session)?.abort()
+}

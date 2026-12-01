@@ -49,7 +49,21 @@ import {
   MAX_ATTACH,
 } from './kit'
 import { Orb, orbInfo } from './orbs'
+import {
+  FAMILIES as CHAT_FAMILIES,
+  account as puterAccount,
+  chatPick,
+  isFamilyOn,
+  models as puterModels,
+  onChatPick,
+  setChatPick,
+  signIn as puterSignIn,
+  type Account as PuterAccount,
+  type FamilyId,
+} from '../lib/puter'
 import './custom-layout.css'
+
+type ChatPickId = 'morpha' | FamilyId
 
 /*
  * Custom layout — "Vanguard": a symmetric command console. A slim icon rail,
@@ -735,6 +749,81 @@ function AnswerActions({ turn, request, requestId, latest }: { turn: Turn; reque
 }
 
 /**
+ * Which model answers in the chat view: Morpha (the local model, with its
+ * tools) or Claude, ChatGPT, Gemini … through a Puter sign-in. Free or Premium
+ * follows the Puter account (src/lib/puter.ts); automations always stay local.
+ */
+function ChatModelPick() {
+  const [pick, setPick] = useState(chatPick)
+  const [acct, setAcct] = useState<PuterAccount | null>(null)
+  const [have, setHave] = useState<Record<string, unknown> | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [why, setWhy] = useState('')
+  // A model connected or disconnected (or Puter signed out) in Customize shows here at once.
+  useEffect(
+    () =>
+      onChatPick(() => {
+        setPick(chatPick())
+        void puterAccount().then(setAcct)
+      }),
+    [],
+  )
+  // The account and the model list only once a Puter model is picked: the
+  // Puter library (3 MB) is not loaded for someone who stays on Morpha.
+  useEffect(() => {
+    if (pick === 'morpha') return
+    let alive = true
+    const look = () => void puterAccount().then((a) => alive && setAcct(a))
+    look()
+    void puterModels()
+      .then((m) => alive && setHave(m))
+      .catch(() => alive && setWhy("Couldn't reach Puter"))
+    // Subscribing (or signing in) on Puter shows up without a restart.
+    const id = window.setInterval(look, 60_000)
+    return () => {
+      alive = false
+      window.clearInterval(id)
+    }
+  }, [pick])
+  const tier = pick === 'morpha' ? 'Local · tools' : !acct?.signedIn ? '' : acct.spent ? 'Allowance used' : acct.premium ? 'Premium' : 'Free'
+  return (
+    <span className="vg-chatpick">
+      <label className="vg-brain" title="The model that answers in this chat. Automations always run on the local model.">
+        <select value={pick} onChange={(e) => setChatPick(e.target.value as ChatPickId)} aria-label="Chat model">
+          <option value="morpha">Morpha (local)</option>
+          {CHAT_FAMILIES.filter((f) => isFamilyOn(f.id) && (!have || have[f.id] || f.id === pick)).map((f) => (
+            <option key={f.id} value={f.id} disabled={Boolean(have && !have[f.id])}>
+              {f.label}
+              {have && !have[f.id] ? ' · not on Puter' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      {tier && <span className={`vg-tier vg-tier-${tier === 'Premium' ? 'pro' : tier === 'Free' ? 'free' : 'other'}`}>{tier}</span>}
+      {pick !== 'morpha' && acct && !acct.signedIn && (
+        <button
+          type="button"
+          className="vg-chat-orb"
+          disabled={busy}
+          title="Sign in to Puter (free, no card) to use Claude, ChatGPT, Gemini and the rest"
+          onClick={() => {
+            setBusy(true)
+            setWhy('')
+            puterSignIn()
+              .then(setAcct)
+              .catch((err: unknown) => setWhy(String((err as { message?: string; error?: string })?.message ?? (err as { error?: string })?.error ?? 'Sign-in failed')))
+              .finally(() => setBusy(false))
+          }}
+        >
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      )}
+      {why && <span className="vg-tier vg-tier-other" title={why}>{why.slice(0, 40)}</span>}
+    </span>
+  )
+}
+
+/**
  * The chat view, in place of the orb and the short transcript: the whole
  * conversation of the session on screen, answers written out and formatted —
  * like a chat app, in JARVIS's style. The orb sits small in the corner; it (or
@@ -761,6 +850,7 @@ function ChatView({ title, assistant, onClose }: { title: string; assistant: str
       <header className="vg-chat-head">
         <Icon size={15}>{I.chat}</Icon>
         <h2 title={title}>{title}</h2>
+        <ChatModelPick />
         <button type="button" className="vg-chat-orb" onClick={onClose} title="Back to the orb view">
           <Icon size={13} w={2}>{I.close}</Icon>
           Orb view

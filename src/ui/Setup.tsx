@@ -16,6 +16,19 @@ import { assistantTitle, dottedName, refreshProfile, saidName, spokenName, usePr
 /** "JARVIS" -> "Jarvis", for showing how the name is said. */
 const nameWord = (s: string) => s.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_m, a, b) => a + b.toUpperCase())
 import { ORBS, Orb } from '../custom/orbs'
+import {
+  FAMILIES as CHAT_FAMILIES,
+  account as puterAccount,
+  isFamilyOn,
+  modelFor,
+  models as puterModels,
+  onChatPick,
+  setFamilyOn,
+  signIn as puterSignIn,
+  signOut as puterSignOut,
+  type Account as PuterAccount,
+  type FamilyId,
+} from '../lib/puter'
 import './setup.css'
 
 /**
@@ -74,6 +87,148 @@ const ACCOUNTS: { id: 'gemini' | 'openrouter' | 'chatgpt'; label: string; what: 
   { id: 'openrouter', label: 'OpenRouter', what: 'Free models from many makers', key: true },
   { id: 'chatgpt', label: 'ChatGPT', what: 'Pictures of your story characters (Disconnect to switch accounts)', key: true },
 ]
+
+/** Google's "G", on every sign-in button. */
+function GoogleG() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <path fill="#4285F4" d="M22.5 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2-1.9 3.2-4.7 3.2-8z" />
+      <path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.5H2.1V17A11 11 0 0 0 12 23z" />
+      <path fill="#FBBC05" d="M5.8 14.2a6.6 6.6 0 0 1 0-4.4V7H2.1a11 11 0 0 0 0 10l3.7-2.8z" />
+      <path fill="#EA4335" d="M12 5.4c1.6 0 3 .6 4.2 1.6l3.1-3.1A11 11 0 0 0 2.1 7l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z" />
+    </svg>
+  )
+}
+
+/**
+ * The chat models in the account list: one row each (Claude, ChatGPT,
+ * Gemini, Grok …), each with its own Sign in and Disconnect. They all sign in
+ * through one Puter account (src/lib/puter.ts), which offers "Continue with
+ * Google": Sign in on any row signs in once and connects that model;
+ * Disconnect takes just that model out of the chat menu. The Puter row at the
+ * end signs out of all of them. Free or Premium follows the Puter plan.
+ */
+function ChatModelAccounts() {
+  const [acct, setAcct] = useState<PuterAccount | null>(null)
+  const [have, setHave] = useState<Record<string, string[]> | null>(null)
+  const [picks, setPicks] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState('')
+  const [why, setWhy] = useState('')
+  const [, bump] = useState(0)
+  useEffect(() => onChatPick(() => bump((x) => x + 1)), [])
+  useEffect(() => {
+    let alive = true
+    void puterAccount().then((a) => alive && setAcct(a))
+    void puterModels()
+      .then((m) => alive && setHave(m))
+      .catch(() => alive && setWhy("Couldn't reach Puter: the chat models need the internet."))
+    return () => {
+      alive = false
+    }
+  }, [])
+  // The model each family answers with on this plan, shown under its name.
+  useEffect(() => {
+    if (!have || !acct?.signedIn) return
+    let alive = true
+    void Promise.all(CHAT_FAMILIES.map(async (f) => [f.id, (await modelFor(f.id, acct.premium)) ?? ''] as const)).then(
+      (all) => alive && setPicks(Object.fromEntries(all)),
+    )
+    return () => {
+      alive = false
+    }
+  }, [have, acct])
+
+  const connect = async (id: FamilyId) => {
+    setBusy(id)
+    setWhy('')
+    try {
+      const a = acct?.signedIn ? acct : await puterSignIn()
+      setAcct(a)
+      if (a.signedIn) setFamilyOn(id, true)
+    } catch (err) {
+      const e = err as { message?: string; error?: string }
+      setWhy(/closed|cancel/i.test(String(e?.error ?? e?.message)) ? 'Sign-in was closed before it finished.' : `Sign-in failed: ${e?.message ?? e?.error ?? err}`)
+    } finally {
+      setBusy('')
+    }
+  }
+  const signOutAll = async () => {
+    setBusy('puter')
+    await puterSignOut().catch(() => {})
+    setAcct(await puterAccount())
+    setBusy('')
+  }
+  const plan = acct?.signedIn ? (acct.spent ? 'allowance used this month' : acct.premium ? 'Premium' : 'Free') : ''
+  const families = CHAT_FAMILIES.filter((f) => !have || have[f.id])
+
+  return (
+    <>
+      {families.map((f) => {
+        const on = Boolean(acct?.signedIn) && isFamilyOn(f.id)
+        return (
+          <li key={`chat-${f.id}`} className={on ? 'su-acc-on' : ''}>
+            <span className="su-acc-name">
+              {/* ChatGPT and Gemini also have rows above (pictures, the API key): "(chat)" tells them apart. */}
+              <b>{f.id === 'chatgpt' || f.id === 'gemini' ? `${f.label} (chat)` : f.label}</b>
+              <small>
+                {on && picks[f.id] ? `Chat · ${plan} · ${picks[f.id]}` : `Chat in the chat view · free, premium with a paid plan`}
+              </small>
+            </span>
+            {busy === f.id ? (
+              <span className="su-acc-wait">
+                <i />
+                Signing in…
+              </span>
+            ) : on ? (
+              <span className="su-acc-done">
+                <span className="su-acc-ok">✓ Connected</span>
+                <button type="button" className="su-acc-off" onClick={() => setFamilyOn(f.id, false)}>
+                  Disconnect
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="su-google" disabled={Boolean(busy) || !have} onClick={() => void connect(f.id)}>
+                <GoogleG />
+                Sign in
+              </button>
+            )}
+          </li>
+        )
+      })}
+      {acct?.signedIn && (
+        <li className="su-acc-on">
+          <span className="su-acc-name">
+            <b>Puter account</b>
+            <small>
+              {acct.username ? `${acct.username} · ` : ''}
+              {plan} · signs in every chat model above
+            </small>
+          </span>
+          {busy === 'puter' ? (
+            <span className="su-acc-wait">
+              <i />
+              Signing out…
+            </span>
+          ) : (
+            <span className="su-acc-done">
+              <span className="su-acc-ok">✓ Connected</span>
+              <button type="button" className="su-acc-off" onClick={() => void signOutAll()}>
+                Disconnect all
+              </button>
+            </span>
+          )}
+        </li>
+      )}
+      {why && (
+        <li>
+          <span className="su-acc-name">
+            <small>{why}</small>
+          </span>
+        </li>
+      )}
+    </>
+  )
+}
 
 const FEATURES: { id: string; label: string; note: string }[] = [
   { id: 'pc', label: 'PC control', note: 'Open apps, manage files, run commands' },
@@ -524,8 +679,9 @@ export function Setup() {
             <span>AI accounts</span>
             <small>
               No account or subscription needed: {who} thinks with a free AI model that runs on this PC. Gemini and
-              OpenRouter (also free) can be connected below, and ChatGPT draws story characters. A window opens to sign
-              in; {who} sets up the rest. Nothing to copy or paste.
+              OpenRouter (also free) can be connected below, and ChatGPT draws story characters. The chat models
+              (Claude, ChatGPT, Gemini and more) answer in the chat view with one Google sign-in, free or premium with
+              your plan. A window opens to sign in; {who} sets up the rest. Nothing to copy or paste.
             </small>
             <ul className="su-accounts">
               {ACCOUNTS.map((a) => {
@@ -576,6 +732,7 @@ export function Setup() {
                   </li>
                 )
               })}
+              <ChatModelAccounts />
             </ul>
           </div>
 
